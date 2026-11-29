@@ -227,3 +227,28 @@ def test_release_ramps_back_to_mpc():
   assert sg.state == CRUISE
   assert np.max(np.diff(outs)) <= JERK_UP * DT + 1e-9
   assert outs[0] < 0.3 and outs[-1] == 0.3 and low < 0
+
+
+class _CapnpLikeList:
+  """模擬 capnp list：只能用整數索引，不能切片。"""
+  def __init__(self, data):
+    self._d = list(data)
+
+  def __len__(self):
+    return len(self._d)
+
+  def __getitem__(self, i):
+    if not isinstance(i, int):
+      raise TypeError("an integer is required")
+    return self._d[i]
+
+  def __iter__(self):
+    return iter(self._d)
+
+
+def test_model_features_accepts_capnp_lists():
+  vt = np.maximum(10.0 - 1.0 * T_IDXS, 0.0)
+  x = np.concatenate([[0.0], np.cumsum(np.diff(T_IDXS) * (vt[1:] + vt[:-1]) / 2)])
+  ref = model_features(T_IDXS, vt, x)
+  got = model_features(T_IDXS, _CapnpLikeList(vt), _CapnpLikeList(x))
+  assert got == ref and got[2] is not None

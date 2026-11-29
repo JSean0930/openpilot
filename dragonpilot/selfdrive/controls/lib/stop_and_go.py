@@ -81,11 +81,14 @@ CRUISE, COAST, STOP, STOPPED, LAUNCH = 'cruise', 'coast', 'stop', 'stopped', 'la
 
 def model_features(t_idxs, v_traj, x_traj):
   """由模型速度/位置軌跡取出：最低速、2 s 後速度、停止點距離（沒有要停 → None）。"""
-  v = np.asarray(v_traj, dtype=float)
-  if len(v) < 2:
+  # 先轉成 numpy 再切：capnp 的 list（modelV2.velocity.x）不支援切片
+  v = np.asarray(list(v_traj), dtype=float)
+  x = np.asarray(list(x_traj), dtype=float)
+  n = min(len(v), len(x), len(t_idxs))
+  if n < 2:
     return None
-  t = np.asarray(t_idxs[:len(v)], dtype=float)
-  x = np.asarray(x_traj[:len(v)], dtype=float)
+  v, x = v[:n], x[:n]
+  t = np.asarray(list(t_idxs), dtype=float)[:n]
   vmin = float(v.min())
   v2 = float(np.interp(2.0, t, v))
   idx = np.flatnonzero(v < 0.5)
