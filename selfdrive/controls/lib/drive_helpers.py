@@ -15,6 +15,15 @@ MAX_LATERAL_JERK = 5.0  # m/s^3
 MAX_LATERAL_ACCEL_NO_ROLL = 3.0  # m/s^2
 # dp humanlike: gentler lateral jerk while a lane change is in progress (people change lanes at ~1-2 m/s^3)
 LANE_CHANGE_MAX_LATERAL_JERK = 2.5  # m/s^3
+# dp humanlike: calmer at highway speed — OP's own commands stay below ~2.3 m/s^3 there (P99 0.85),
+# so this only clips rare sudden corrections
+HIGHWAY_MAX_LATERAL_JERK = 2.0  # m/s^3
+HIGHWAY_JERK_BP = [70. / 3.6, 80. / 3.6]
+
+
+def get_max_lateral_jerk(v_ego, lane_changing=False):
+  limit = float(np.interp(v_ego, HIGHWAY_JERK_BP, [MAX_LATERAL_JERK, HIGHWAY_MAX_LATERAL_JERK]))
+  return min(limit, LANE_CHANGE_MAX_LATERAL_JERK) if lane_changing else limit
 
 
 def clamp(val, min_val, max_val):
