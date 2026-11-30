@@ -52,6 +52,30 @@ DRIVER_OVERRIDE_SCALE = 0.6
 DRIVER_OVERRIDE_RAMP_DOWN_S = 0.2        # time to go 1.0 -> DRIVER_OVERRIDE_SCALE
 DRIVER_OVERRIDE_RAMP_UP_S = 0.8          # time to go DRIVER_OVERRIDE_SCALE -> 1.0
 
+# 3) Speed-dependent steering character ("variable ratio" feel): nimble at low speed, calm at highway speed.
+#    Corolla TSS2 measured: ~0.36 s steering lag, most of it mechanical (friction / column / tire), so at low speed
+#    we anticipate more: stronger jerk input to the friction term and a small direct jerk lead in the feedforward.
+LOW_SPEED_BP = [30. / 3.6, 50. / 3.6]    # m/s: full low-speed tuning below 30 km/h, back to stock at 50 km/h
+JERK_GAIN_LOW_SPEED = 0.6                # friction break-away anticipation (stock JERK_GAIN 0.3)
+JERK_FF_LEAD_LOW_SPEED_S = 0.1           # feedforward ~= desired lat accel 0.1 s ahead
+#    At highway speed: soften small straight-line corrections a bit more.
+HIGHWAY_BP = [70. / 3.6, 80. / 3.6]
+SMALL_ERROR_P_SCALE_HIGHWAY = [0.4, 0.6, 1.0]
+
+
+def jerk_gain(v_ego):
+  return float(np.interp(v_ego, LOW_SPEED_BP, [JERK_GAIN_LOW_SPEED, JERK_GAIN]))
+
+
+def jerk_ff_lead(v_ego):
+  return float(np.interp(v_ego, LOW_SPEED_BP, [JERK_FF_LEAD_LOW_SPEED_S, 0.0]))
+
+
+def small_error_p_scale(v_ego, abs_error):
+  w = float(np.interp(v_ego, HIGHWAY_BP, [0.0, 1.0]))
+  scales = [a + w * (b - a) for a, b in zip(SMALL_ERROR_P_SCALE, SMALL_ERROR_P_SCALE_HIGHWAY)]
+  return float(np.interp(abs_error, SMALL_ERROR_BP, scales))
+
 class LatControlTorque(LatControl):
   def __init__(self, CP, CI, dt):
     super().__init__(CP, CI, dt)
@@ -125,13 +149,14 @@ class LatControlTorque(LatControl):
 
     # straight-line small-error shaping (P and friction input only)
     straight_w = self._straight_factor(CS.vEgo, setpoint, desired_lateral_jerk)
-    small_err_scale = float(np.interp(abs(error), SMALL_ERROR_BP, SMALL_ERROR_P_SCALE))
+    small_err_scale = small_error_p_scale(CS.vEgo, abs(error))
     p_scale = 1.0 - straight_w * (1.0 - small_err_scale)
 
     ff = gravity_adjusted_future_lateral_accel
     # latAccelOffset corrects roll compensation bias from device roll misalignment relative to car roll
     ff -= self.torque_params.latAccelOffset
-    ff += get_friction(p_scale * error + JERK_GAIN * desired_lateral_jerk, lateral_accel_deadzone, FRICTION_THRESHOLD, self.torque_params)
+    ff += jerk_ff_lead(CS.vEgo) * desired_lateral_jerk
+    ff += get_friction(p_scale * error + jerk_gain(CS.vEgo) * desired_lateral_jerk, lateral_accel_deadzone, FRICTION_THRESHOLD, self.torque_params)
 
     if not active:
       output_torque = 0.0
