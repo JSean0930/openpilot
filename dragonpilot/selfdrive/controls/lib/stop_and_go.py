@@ -13,7 +13,7 @@
 
 做法（平常完全走 ACC/MPC，只在下列狀態介入，且永遠取 min(MPC, 本模組)，不會少煞車）：
   CRUISE   不介入
-  COAST    軌跡明顯減速 → 只收油滑行（上限 = 自然滑行減速度），不煞車
+  COAST    軌跡明顯減速 → 收油滑行；模型持續要求更多減速時，跟著 e2e 溫和煞車，最多 −0.8
   STOP     軌跡會停 → 依「模型停止點 − 1 m」算一條等減速的溫和曲線
   STOPPED  靜止、前方沒有近車 → 停住，直到模型說要走
   LAUNCH   起步後的幾秒內，要更強、更久的訊號才會再停（避免走了又停）
@@ -40,9 +40,12 @@ STOP_VMIN = 1.5               # 軌跡最低速 < 此值 (m/s) → 會停
 STOP_EXIT_VMIN = 3.0          # 軌跡最低速 > 此值 → 模型改變主意（例如轉綠燈）
 GO_V2 = 1.0                   # 軌跡 2 s 後速度 > 此值 → 要走
 URGENT_E2E = -1.0             # 緊急路徑：e2e 要求的減速度
+COAST_E2E_MIN = -0.8          # 收油時可跟 e2e 提早溫和煞車的下限（模型看到紅燈晚時，避免後段重煞）
+COAST_E2E_MARGIN = 0.2        # e2e 比收油減速度再低這麼多才算「模型要更多減速」
 
 # 持續時間 (s)
 T_COAST = 0.5
+T_COAST_BRAKE = 0.5           # 收油中 e2e 持續要求更多減速這麼久才開始煞
 T_STOP = 0.5
 T_STOP_LIMITED = 1.0          # 60~80 km/h
 T_STOP_AFTER_LAUNCH = 1.0     # 起步後再停需要更久
@@ -123,6 +126,7 @@ class StopAndGo:
     self.t_nogo = _Timer()
     self.t_coast = _Timer()
     self.t_coast_exit = _Timer()
+    self.t_coast_brake = _Timer()
     self.t_stop = _Timer()
     self.t_stop_exit = _Timer()
     self.t_go = _Timer()
@@ -219,6 +223,7 @@ class StopAndGo:
       elif self.state != COAST and self.state != LAUNCH and t_coast >= T_COAST:
         self.state = COAST
         self.t_coast_exit.reset()
+        self.t_coast_brake.reset()
     if self.state == COAST:
       if self.t_coast_exit.update(vmin > COAST_EXIT_FRAC * v_ego or lead_owns, dt) >= T_EXIT:
         self._to_cruise()
@@ -229,8 +234,13 @@ class StopAndGo:
     # ---- 輸出 ----
     used_e2e = False
     should_stop = should_stop_mpc
+    a_coast = coast_accel(v_ego)
+    coast_brake = self.state == COAST and e2e_accel < a_coast - COAST_E2E_MARGIN
+    t_coast_brake = self.t_coast_brake.update(coast_brake, dt)
     if self.state == COAST:
-      target = min(a_mpc, coast_accel(v_ego))
+      target = min(a_mpc, a_coast)
+      if t_coast_brake >= T_COAST_BRAKE:
+        target = min(target, max(e2e_accel, COAST_E2E_MIN))
       if urgent:
         target = min(target, e2e_accel)
         used_e2e = True

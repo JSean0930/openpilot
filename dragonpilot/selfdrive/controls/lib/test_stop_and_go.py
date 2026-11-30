@@ -262,3 +262,37 @@ def test_creeping_up_to_stopped_lead_left_to_mpc():
     out, _, _ = step(sg, v, stop_traj(v, 6.0), a_mpc=-0.5, lead_=lead(11.3, 0.0))
     assert out == -0.5
   assert sg.state == CRUISE
+
+
+def _coast_feats(v):
+  vt = np.maximum(v - 1.0 * T_IDXS, 0.3 * v - 0.5)   # 明顯減速但不會停
+  x = np.cumsum(np.diff(T_IDXS, prepend=0) * vt)
+  return model_features(T_IDXS, vt, x)
+
+
+def test_coast_follows_e2e_gently_when_model_wants_more():
+  # 00000068 19:47：模型持續要求減速但還沒有停止點 → 提早溫和煞，最多 -0.8
+  sg = StopAndGo(DT)
+  v = 12.0
+  feats = _coast_feats(v)
+  outs = [step(sg, v, feats, a_mpc=0.3, e2e=-0.6)[0] for _ in range(60)]
+  assert sg.state == COAST
+  assert abs(outs[-1] - (-0.6)) < 1e-6
+  outs = [step(sg, v, feats, a_mpc=0.3, e2e=-1.0 + 0.01)[0] for _ in range(60)]   # 未達緊急門檻
+  assert abs(outs[-1] - (-0.8)) < 1e-6
+  assert min(outs) >= -0.8 - 1e-9
+  assert np.max(np.abs(np.diff(outs))) <= 2.0 * DT + 1e-9
+
+
+def test_coast_brake_needs_sustained_e2e():
+  sg = StopAndGo(DT)
+  v = 12.0
+  feats = _coast_feats(v)
+  for _ in range(20):
+    step(sg, v, feats, a_mpc=0.3, e2e=0.0)
+  assert sg.state == COAST
+  outs = []
+  for i in range(30):
+    e = -0.7 if i < 8 else 0.0      # 0.4 s 的 e2e 減速 → 不煞
+    outs.append(step(sg, v, feats, a_mpc=0.3, e2e=e)[0])
+  assert min(outs) >= coast_accel(v) - 1e-9
