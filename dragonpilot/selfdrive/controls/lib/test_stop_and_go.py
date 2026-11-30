@@ -252,3 +252,13 @@ def test_model_features_accepts_capnp_lists():
   ref = model_features(T_IDXS, vt, x)
   got = model_features(T_IDXS, _CapnpLikeList(vt), _CapnpLikeList(x))
   assert got == ref and got[2] is not None
+
+
+def test_creeping_up_to_stopped_lead_left_to_mpc():
+  # 00000069 09:27：慢慢跟上停著的前車（11 m），模型停在前車後約 5 m → 不該當成紅燈
+  sg = StopAndGo(DT)
+  v = 12.5 / 3.6
+  for _ in range(40):
+    out, _, _ = step(sg, v, stop_traj(v, 6.0), a_mpc=-0.5, lead_=lead(11.3, 0.0))
+    assert out == -0.5
+  assert sg.state == CRUISE

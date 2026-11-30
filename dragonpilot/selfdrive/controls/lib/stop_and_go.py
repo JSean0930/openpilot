@@ -64,7 +64,7 @@ STOPPED_V = 0.3
 STOPPING_V = 0.5              # STOP 中低於此速度送 should_stop
 
 # 前車
-LEAD_STOP_BUFFER = 5.0        # m：前車距離 < 停止點 + 此值 → 是跟車停，交給 MPC
+LEAD_STOP_BUFFER = 8.0        # m：前車距離 < 停止點 + 此值 → 是跟車停，交給 MPC（模型通常停在前車後 2~6 m）
 LEAD_NEAR_STOPPED = 20.0      # m：靜止時前方這距離內有車 → 交給 MPC / LaunchFollow
 LEAD_COAST_RANGE = 80.0       # m：收油判斷時，這距離內有較慢前車就交給 ACM
 LEAD_FOLLOW_RANGE = 20.0      # m：收油判斷時，這距離內有前車（正在跟車）也交給 ACM
