@@ -4,8 +4,8 @@ import types
 import numpy as np
 
 from dragonpilot.selfdrive.controls.lib.acm import coast_accel
-from dragonpilot.selfdrive.controls.lib.stop_and_go import (StopAndGo, model_features, CRUISE, COAST, STOP, STOPPED, LAUNCH,
-                                                            STOP_MARGIN, JERK_UP, KPH)
+from dragonpilot.selfdrive.controls.lib.stop_and_go import (StopAndGo, model_features, traj_even_accel, CRUISE, COAST, STOP,
+                                                            STOPPED, LAUNCH, STOP_MARGIN, JERK_UP, KPH, A_EVEN_MIN)
 
 DT = 0.05
 T_IDXS = np.array([10.0 * (i / 32) ** 2 for i in range(33)])
@@ -270,18 +270,87 @@ def _coast_feats(v):
   return model_features(T_IDXS, vt, x)
 
 
-def test_coast_follows_e2e_gently_when_model_wants_more():
-  # 00000068 19:47：模型持續要求減速但還沒有停止點 → 提早溫和煞，最多 -0.8
+def test_coast_brakes_with_even_decel_from_trajectory():
+  # 試車 1130 23:09/23:16：模型持續要求減速 → 用軌跡平均減速度一路等減速，不照 e2e 越近越重
   sg = StopAndGo(DT)
   v = 12.0
   feats = _coast_feats(v)
-  outs = [step(sg, v, feats, a_mpc=0.3, e2e=-0.6)[0] for _ in range(60)]
+  vmin, _, _, x_vmin = feats
+  a_even = traj_even_accel(v, vmin, x_vmin)
+  assert -1.2 < a_even < -0.8
+  outs = [step(sg, v, feats, a_mpc=0.3, e2e=-0.6)[0] for _ in range(100)]
   assert sg.state == COAST
-  assert abs(outs[-1] - (-0.6)) < 1e-6
-  outs = [step(sg, v, feats, a_mpc=0.3, e2e=-1.0 + 0.01)[0] for _ in range(60)]   # 未達緊急門檻
-  assert abs(outs[-1] - (-0.8)) < 1e-6
-  assert min(outs) >= -0.8 - 1e-9
+  assert abs(outs[-1] - a_even) < 0.01
   assert np.max(np.abs(np.diff(outs))) <= 2.0 * DT + 1e-9
+  # e2e 一下輕一下重：等減速維持不變
+  outs = [step(sg, v, feats, a_mpc=0.3, e2e=(-0.2 if i % 20 < 10 else -0.95))[0] for i in range(80)]
+  assert max(outs) - min(outs) < 0.01
+
+
+def test_even_decel_is_capped():
+  sg = StopAndGo(DT)
+  v = 14.0
+  vt = np.maximum(v - 3.0 * T_IDXS, 0.25 * v)      # 很急的減速但不會停
+  x = np.cumsum(np.diff(T_IDXS, prepend=0) * vt)
+  feats = model_features(T_IDXS, vt, x)
+  outs = [step(sg, v, feats, a_mpc=0.3, e2e=-1.5)[0] for _ in range(100)]
+  assert sg.state == COAST
+  assert min(outs) >= A_EVEN_MIN - 1e-9
+  assert abs(outs[-1] - A_EVEN_MIN) < 0.01
+
+
+def test_urgent_uses_e2e_only_when_much_heavier_than_even():
+  sg = StopAndGo(DT)
+  v = 12.0
+  feats = _coast_feats(v)
+  a_even = traj_even_accel(v, feats[0], feats[3])
+  outs = [step(sg, v, feats, a_mpc=0.3, e2e=-1.2)[0] for _ in range(60)]
+  assert sg.state == COAST
+  assert abs(outs[-1] - a_even) < 0.01             # e2e 只比等減速重一點 → 仍等減速
+  outs = [step(sg, v, feats, a_mpc=0.3, e2e=-2.5)[0] for _ in range(60)]
+  assert abs(outs[-1] - (-2.5)) < 1e-6             # 真的來不及 → 採用 e2e
+
+
+def test_coast_allowed_60_to_80_kph_after_1s():
+  # 23:07：74 km/h 模型要減速 4 s 卻沒反應
+  v = 74 * KPH
+  vt = np.maximum(v - 1.5 * T_IDXS, 0.2 * v)
+  x = np.cumsum(np.diff(T_IDXS, prepend=0) * vt)
+  feats = model_features(T_IDXS, vt, x)
+  sg = StopAndGo(DT)
+  for _ in range(int(0.9 / DT)):
+    step(sg, v, feats, a_mpc=0.0)
+  assert sg.state == CRUISE
+  for _ in range(4):
+    step(sg, v, feats, a_mpc=0.0)
+  assert sg.state == COAST
+  sg = StopAndGo(DT)
+  for _ in range(40):
+    step(sg, 85 * KPH, feats, a_mpc=0.0)
+  assert sg.state == CRUISE                         # 80 km/h 以上不介入
+
+
+def test_far_stop_point_not_braking_harder_than_model():
+  # 23:04：56 km/h，模型停止點估 60 m（實際約 80 m），e2e 只要 -1.45 → 不該 -2.3
+  sg = StopAndGo(DT)
+  v = 56 * KPH
+  outs = []
+  while sg.state != STOP:
+    step(sg, v, stop_traj(v, 60.0), a_mpc=0.5, e2e=-1.45)
+    sg.odo = 0.0                       # 測試用：停止點固定在 60 m
+  sg.x_stop_world = None
+  outs.append(step(sg, v, stop_traj(v, 60.0), a_mpc=0.5, e2e=-1.45)[0])
+  # 不比 e2e 重超過 0.2，但最輕也要能停在 1.3 倍距離內（≈ -1.9，原本 -2.4）
+  a_far = -(v ** 2) / (2 * 1.3 * (60.0 - STOP_MARGIN - v * 0.5))
+  a_raw = -((v - 0) ** 2) / (2 * (60.0 - STOP_MARGIN - v * 0.5))   # 沒有上限時的曲線 ≈ -2.4
+  assert abs(outs[0] - min(-1.45 - 0.2, a_far)) < 0.05
+  assert outs[0] > a_raw + 0.5
+  # 接近後（< 40 m）照停止點曲線
+  sg2 = StopAndGo(DT)
+  v = 30 * KPH
+  for _ in range(40):
+    out = step(sg2, v, stop_traj(v, 20.0), a_mpc=0.5, e2e=-0.5)[0]
+  assert out < -1.0
 
 
 def test_coast_brake_needs_sustained_e2e():
@@ -296,3 +365,24 @@ def test_coast_brake_needs_sustained_e2e():
     e = -0.7 if i < 8 else 0.0      # 0.4 s 的 e2e 減速 → 不煞
     outs.append(step(sg, v, feats, a_mpc=0.3, e2e=e)[0])
   assert min(outs) >= coast_accel(v) - 1e-9
+
+
+def test_low_speed_coast_keeps_gentle_e2e_follow():
+  # 35 km/h 以下（多半是轉彎減速）：照舊跟 e2e，最多 -0.8
+  sg = StopAndGo(DT)
+  v = 8.0
+  feats = _coast_feats(v)
+  outs = [step(sg, v, feats, a_mpc=0.3, e2e=-0.95)[0] for _ in range(80)]
+  assert sg.state == COAST
+  assert abs(outs[-1] - (-0.8)) < 1e-6
+
+
+def test_even_decel_not_much_heavier_than_e2e():
+  sg = StopAndGo(DT)
+  v = 14.0
+  vt = np.maximum(v - 3.0 * T_IDXS, 0.25 * v)
+  x = np.cumsum(np.diff(T_IDXS, prepend=0) * vt)
+  feats = model_features(T_IDXS, vt, x)
+  outs = [step(sg, v, feats, a_mpc=0.3, e2e=-0.6)[0] for _ in range(100)]
+  assert sg.state == COAST
+  assert abs(outs[-1] - (-0.6 - 0.5)) < 0.01

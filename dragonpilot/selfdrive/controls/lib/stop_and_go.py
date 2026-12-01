@@ -13,12 +13,17 @@
 
 做法（平常完全走 ACC/MPC，只在下列狀態介入，且永遠取 min(MPC, 本模組)，不會少煞車）：
   CRUISE   不介入
-  COAST    軌跡明顯減速 → 收油滑行；模型持續要求更多減速時，跟著 e2e 溫和煞車，最多 −0.8
-  STOP     軌跡會停 → 依「模型停止點 − 1 m」算一條等減速的溫和曲線
+  COAST    軌跡明顯減速 → 收油滑行；模型持續要求更多減速時（35 km/h 以上），改用「等減速」煞車：
+           軌跡降到最低速所需的平均減速度 (vmin² − v²) / (2·x_vmin)，平滑後一路維持，最多 −1.8
+           （試車 1130：e2e 越近越重，最後 10~20 km/h 還在 −2；軌跡平均值比 e2e 早 2~3 s 穩定）
+           不比 e2e 重超過 0.5；35 km/h 以下（多半是轉彎）照舊跟 e2e，最多 −0.8
+  STOP     軌跡會停 → 依「模型停止點 − 1 m」算一條等減速的溫和曲線；
+           離停止點 > 50 m 時估計不準（30~50 m 漸進）（23:04 偏近 20 m），不煞得比 e2e 重超過 0.2（但至少能停在 1.3 倍距離內）
   STOPPED  靜止、前方沒有近車 → 停住，直到模型說要走
   LAUNCH   起步後的幾秒內，要更強、更久的訊號才會再停（避免走了又停）
-緊急路徑：模型要求明顯煞車（e2e < −1.0）且軌跡大幅減速時，不等持續時間，直接採用 e2e。
-車速：80 km/h 以上完全不介入；60~80 km/h 只接受「軌跡會停持續 1 s」與緊急路徑。
+緊急路徑：模型要求明顯煞車（e2e < −1.0）且軌跡大幅減速時，不等持續時間直接進入等減速；
+          e2e 比等減速還重 0.5 以上才採用 e2e（真的來不及）。
+車速：80 km/h 以上完全不介入；60~80 km/h 收油要持續 1 s，停車要「軌跡會停持續 1 s」或緊急路徑。
 前方有車且停止點在前車之後：交給 MPC（跟車停）與 LaunchFollow。
 """
 
@@ -40,16 +45,29 @@ STOP_VMIN = 1.5               # 軌跡最低速 < 此值 (m/s) → 會停
 STOP_EXIT_VMIN = 3.0          # 軌跡最低速 > 此值 → 模型改變主意（例如轉綠燈）
 GO_V2 = 1.0                   # 軌跡 2 s 後速度 > 此值 → 要走
 URGENT_E2E = -1.0             # 緊急路徑：e2e 要求的減速度
-COAST_E2E_MIN = -0.8          # 收油時可跟 e2e 提早溫和煞車的下限（模型看到紅燈晚時，避免後段重煞）
+COAST_E2E_MIN = -0.8          # 低速收油時跟 e2e 溫和煞車的下限
+EVEN_MIN_V = 35.0 * KPH       # 低於此速度不用等減速（低速減速多半是轉彎，不是停車）
 COAST_E2E_MARGIN = 0.2        # e2e 比收油減速度再低這麼多才算「模型要更多減速」
+A_EVEN_MIN = -1.8             # 等減速的上限（更重的交給 STOP 曲線 / 緊急路徑）
+A_EVEN_TAU = 1.0              # s，軌跡平均減速度的平滑時間常數（避免忽輕忽重）
+EVEN_E2E_MARGIN = 0.5         # 等減速最多比 e2e 重這麼多
+URGENT_MARGIN = 0.5           # e2e 比等減速重這麼多才直接採用 e2e
+STOP_NEAR_D = 30.0            # m，比這近完全照停止點曲線
+STOP_FAR_D = 50.0             # m，比這遠時停止點估計不準（30~50 m 漸進）
+STOP_FAR_E2E_MARGIN = 0.2     # 遠距離時不比 e2e 重超過這麼多
+STOP_FAR_SCALE = 1.3          # 遠距離時最輕也要能停在 1.3 倍距離內（e2e 跟不上時不會滑過頭）
 
 # 持續時間 (s)
 T_COAST = 0.5
+T_COAST_LIMITED = 1.0         # 60~80 km/h 收油要持續更久
 T_COAST_BRAKE = 0.5           # 收油中 e2e 持續要求更多減速這麼久才開始煞
 T_STOP = 0.5
 T_STOP_LIMITED = 1.0          # 60~80 km/h
 T_STOP_AFTER_LAUNCH = 1.0     # 起步後再停需要更久
 T_EXIT = 0.5
+LEAK_ONLY_LIMITED = True      # 只在 60~80 km/h 用「慢慢扣回」的計時（低速維持原本的歸零）
+EVEN_LATCH = True             # 開始等減速後維持到收油結束
+TIMER_LEAK = 2.0              # 收油/等減速計時：訊號短暫消失時以 2 倍速扣回，不歸零（70 km/h 時軌跡最低速常跳動）
 T_GO = 0.3
 LAUNCH_GUARD_T = 6.0          # 起步後這段時間內用較嚴格的再停門檻
 LAUNCH_GUARD_V = 5.0          # 或車速超過此值 (m/s) 後解除
@@ -83,7 +101,7 @@ CRUISE, COAST, STOP, STOPPED, LAUNCH = 'cruise', 'coast', 'stop', 'stopped', 'la
 
 
 def model_features(t_idxs, v_traj, x_traj):
-  """由模型速度/位置軌跡取出：最低速、2 s 後速度、停止點距離（沒有要停 → None）。"""
+  """由模型速度/位置軌跡取出：最低速、2 s 後速度、停止點距離（沒有要停 → None）、最低速所在距離。"""
   # 先轉成 numpy 再切：capnp 的 list（modelV2.velocity.x）不支援切片
   v = np.asarray(list(v_traj), dtype=float)
   x = np.asarray(list(x_traj), dtype=float)
@@ -92,19 +110,29 @@ def model_features(t_idxs, v_traj, x_traj):
     return None
   v, x = v[:n], x[:n]
   t = np.asarray(list(t_idxs), dtype=float)[:n]
-  vmin = float(v.min())
+  k = int(np.argmin(v))
+  vmin = float(v[k])
   v2 = float(np.interp(2.0, t, v))
   idx = np.flatnonzero(v < 0.5)
   x_stop = float(x[idx[0]]) if len(idx) else None
-  return vmin, v2, x_stop
+  return vmin, v2, x_stop, float(x[k])
+
+
+def traj_even_accel(v_ego, vmin, x_vmin):
+  """照模型軌跡，從現在等減速降到最低速所需的減速度（負值）。"""
+  return (max(vmin, 0.0) ** 2 - v_ego ** 2) / (2.0 * max(x_vmin, 1.0))
 
 
 class _Timer:
-  def __init__(self):
+  def __init__(self, leak=None):
     self.t = 0.0
+    self.leak = leak   # None：條件不成立就歸零；數值：以此倍率慢慢扣回（容忍訊號短暫跳動）
 
   def update(self, cond, dt):
-    self.t = self.t + dt if cond else 0.0
+    if cond:
+      self.t += dt
+    else:
+      self.t = 0.0 if self.leak is None else max(self.t - self.leak * dt, 0.0)
     return self.t
 
   def reset(self):
@@ -123,10 +151,12 @@ class StopAndGo:
     self.launch_t = 0.0
     self.a_last = None
     self.capped = False
+    self.a_even = None
+    self.e2e_min = 0.0
     self.t_nogo = _Timer()
-    self.t_coast = _Timer()
+    self.t_coast = _Timer(leak=TIMER_LEAK)
     self.t_coast_exit = _Timer()
-    self.t_coast_brake = _Timer()
+    self.t_coast_brake = _Timer(leak=TIMER_LEAK)
     self.t_stop = _Timer()
     self.t_stop_exit = _Timer()
     self.t_go = _Timer()
@@ -164,7 +194,7 @@ class StopAndGo:
     if feats is None:
       self.state = CRUISE
       return self._smooth(a_mpc, a_mpc), should_stop_mpc, False
-    vmin, v2, x_stop = feats
+    vmin, v2, x_stop, x_vmin = feats
 
     standstill = v_ego < STOPPED_V
     lead_near = lead is not None and lead.status and lead.dRel < LEAD_NEAR_STOPPED
@@ -210,8 +240,15 @@ class StopAndGo:
     stop_sig = vmin < STOP_VMIN and x_stop is not None and not lead_owns
     t_need = T_STOP_LIMITED if limited else (T_STOP_AFTER_LAUNCH if self.state == LAUNCH else T_STOP)
     t_stop = self.t_stop.update(stop_sig and v_ego > MIN_V, dt)
-    coast_sig = vmin < COAST_VMIN_FRAC * v_ego and not lead_owns and not limited
+    a_coast = coast_accel(v_ego)
+    e2e_wants = e2e_accel < a_coast - COAST_E2E_MARGIN
+    # 60~80 km/h 軌跡最低速跳動大：模型也要求減速時，最低速 < 現速一半即可
+    aux = limited and vmin < COAST_EXIT_FRAC * v_ego and e2e_wants
+    coast_sig = (vmin < COAST_VMIN_FRAC * v_ego or aux) and not lead_owns
+    self.t_coast.leak = TIMER_LEAK if (limited or not LEAK_ONLY_LIMITED) else None
+    self.t_coast_brake.leak = self.t_coast.leak
     t_coast = self.t_coast.update(coast_sig and v_ego > MIN_V, dt)
+    t_coast_need = T_COAST_LIMITED if limited else T_COAST
     urgent = (e2e_accel < URGENT_E2E and vmin < COAST_VMIN_FRAC * v_ego and not lead_owns)
 
     # ---- 狀態轉移 ----
@@ -220,10 +257,10 @@ class StopAndGo:
         self.state = STOP
         self.x_stop_world = None
         self.t_stop_exit.reset()
-      elif self.state != COAST and self.state != LAUNCH and t_coast >= T_COAST:
+      elif self.state != COAST and ((self.state != LAUNCH and t_coast >= t_coast_need) or urgent):
         self.state = COAST
+        self.a_even = None
         self.t_coast_exit.reset()
-        self.t_coast_brake.reset()
     if self.state == COAST:
       if self.t_coast_exit.update(vmin > COAST_EXIT_FRAC * v_ego or lead_owns, dt) >= T_EXIT:
         self._to_cruise()
@@ -234,23 +271,46 @@ class StopAndGo:
     # ---- 輸出 ----
     used_e2e = False
     should_stop = should_stop_mpc
-    a_coast = coast_accel(v_ego)
-    coast_brake = self.state == COAST and e2e_accel < a_coast - COAST_E2E_MARGIN
+    # 和收油計時同時累積：進入收油時若模型早已持續要求減速，就直接開始等減速（不再多等 0.5 s）
+    coast_brake = (self.state == COAST or coast_sig) and (e2e_wants or urgent)
     t_coast_brake = self.t_coast_brake.update(coast_brake, dt)
     if self.state == COAST:
       target = min(a_mpc, a_coast)
-      if t_coast_brake >= T_COAST_BRAKE:
-        target = min(target, max(e2e_accel, COAST_E2E_MIN))
-      if urgent:
-        target = min(target, e2e_accel)
-        used_e2e = True
-      out = self._smooth(target, a_mpc, JERK_DOWN_URGENT if urgent else JERK_DOWN)
+      # 模型持續要求減速 → 開始等減速，之後一路維持到收油結束（不因 e2e 一時變輕就放開）
+      if v_ego < EVEN_MIN_V and not urgent:
+        # 低速（多半是轉彎減速）：照舊跟 e2e 溫和煞，最多 -0.8
+        self.a_even = None
+        if t_coast_brake >= T_COAST_BRAKE:
+          target = min(target, max(e2e_accel, COAST_E2E_MIN))
+      elif (EVEN_LATCH and self.a_even is not None) or t_coast_brake >= T_COAST_BRAKE or urgent:
+        a_req = traj_even_accel(v_ego, vmin, x_vmin)
+        if self.a_even is None:
+          self.a_even = a_req
+          self.e2e_min = e2e_accel
+        else:
+          self.a_even += dt / (A_EVEN_TAU + dt) * (a_req - self.a_even)
+          self.e2e_min = min(self.e2e_min, e2e_accel)
+        # 不比這次煞車以來模型 e2e 最重的值再重超過 0.5（誤報時模型通常只要求輕微減速）；
+        # 用「最重的值」而不是當下的 e2e：e2e 一時變輕時不跟著放開，維持等減速
+        a_even = max(self.a_even, A_EVEN_MIN, min(self.e2e_min, a_coast) - EVEN_E2E_MARGIN)
+        target = min(target, a_even)
+        if urgent and e2e_accel < a_even - URGENT_MARGIN:
+          target = min(target, e2e_accel)
+          used_e2e = True
+      out = self._smooth(target, a_mpc, JERK_DOWN_URGENT if used_e2e else JERK_DOWN)
     elif self.state == STOP:
       d = self._stop_target(x_stop, v_ego)
       a_now = min(a_ego, 0.0)
       v_p = max(v_ego + a_now * T_LAG, 0.0)
       d_p = max(d - (v_ego * T_LAG + 0.5 * a_now * T_LAG ** 2), MIN_STOP_DIST)
       a_prof = max(-v_p ** 2 / (2.0 * d_p), A_STOP_MIN)
+      if d > STOP_NEAR_D:
+        # 遠距離停止點不準：不比模型自己的減速（e2e / 等減速）重超過 0.2
+        # 但最輕也要能停在 1.3 倍距離內（e2e 還沒跟上時不會滑過頭）
+        a_model = e2e_accel if self.a_even is None else min(e2e_accel, max(self.a_even, A_EVEN_MIN))
+        a_far = -v_p ** 2 / (2.0 * STOP_FAR_SCALE * d_p)
+        w = float(np.clip((d - STOP_NEAR_D) / (STOP_FAR_D - STOP_NEAR_D), 0.0, 1.0))   # 漸進，避免切換時跳一下
+        a_prof += w * (max(a_prof, min(a_model - STOP_FAR_E2E_MARGIN, a_far)) - a_prof)
       target = min(a_mpc, a_prof, coast_accel(v_ego))
       if e2e_accel < min(a_prof - E2E_OVERRIDE_MARGIN, E2E_OVERRIDE_MIN):
         target = min(target, e2e_accel)
@@ -275,6 +335,7 @@ class StopAndGo:
   def _to_cruise(self):
     self.state = CRUISE
     self.x_stop_world = None
+    self.a_even = None
 
   def _smooth(self, target, a_mpc, jerk_down=JERK_DOWN):
     """介入時限制往下的速率；解除時從目前值以 JERK_UP 慢慢回到 MPC。
