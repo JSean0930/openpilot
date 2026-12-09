@@ -28,6 +28,14 @@ ACCEL_STANDSTILL_UNWIND_LIMIT = 10.0 * DT_CTRL * 3  # m/s^2 / frame
 
 MAX_PITCH_COMPENSATION = 1.5  # m/s^2
 
+# humanlike 1210: at 5-20 km/h the PCM delivers 1.20-1.33x the requested positive accel (rlogs 6f-76,
+# actual 0.4 s later / request: 5-10 1.33, 10-15 1.23, 15-20 1.20, 20-30 1.08, 30+ ~1.0), so a 1.5 launch
+# request became 2.0-2.25 and overshot the lead's speed -> hard brake in stop-and-go traffic.
+# Scale only the positive feedforward; the PID error still uses the original target.
+# Below ~4 km/h the PCM lags instead (0.83x), so the launch itself is left untouched.
+POS_ACCEL_COMP_BP = [4. / 3.6, 7. / 3.6, 12.5 / 3.6, 17.5 / 3.6, 25. / 3.6, 30. / 3.6]
+POS_ACCEL_COMP_V = [1.0, 0.77, 0.82, 0.84, 0.93, 1.0]
+
 # LKA limits
 # EPS faults if you apply torque while the steering rate is above 100 deg/s for too long
 MAX_STEER_RATE = 100  # deg/s
@@ -269,9 +277,12 @@ class CarController(CarControllerBase):
                                                -MAX_PITCH_COMPENSATION, MAX_PITCH_COMPENSATION))
             pcm_accel_cmd += pitch_compensation
 
+          feedforward = pcm_accel_cmd
+          if feedforward > 0.:
+            feedforward *= float(np.interp(CS.out.vEgo, POS_ACCEL_COMP_BP, POS_ACCEL_COMP_V))
           pcm_accel_cmd = self.long_pid.update(error_future,
                                                speed=CS.out.vEgo,
-                                               feedforward=pcm_accel_cmd,
+                                               feedforward=feedforward,
                                                freeze_integrator=actuators.longControlState != LongCtrlState.pid or at_standstill)
         else:
           self.long_pid.reset()
