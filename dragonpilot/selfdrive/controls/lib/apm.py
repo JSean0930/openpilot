@@ -15,10 +15,10 @@ Personality = log.LongitudinalPersonality
 # =========================================================
 
 # 區間門檻 (km/h -> m/s)，含遲滯避免在邊界來回切換
-LOW_ENTER_SPEED = 40 * 1000 / 3600    # 低於 40 km/h 進入低速區
-LOW_EXIT_SPEED = 50 * 1000 / 3600     # 高於 50 km/h 離開低速區
+LOW_ENTER_SPEED = 30 * 1000 / 3600    # 低於 40 km/h 進入低速區
+LOW_EXIT_SPEED = 40 * 1000 / 3600     # 高於 50 km/h 離開低速區
 HIGH_ENTER_SPEED = 90 * 1000 / 3600   # 高於 90 km/h 進入高速區
-HIGH_EXIT_SPEED = 85 * 1000 / 3600    # 低於 85 km/h 離開高速區
+HIGH_EXIT_SPEED = 80 * 1000 / 3600    # 低於 85 km/h 離開高速區
 
 LOW, MID, HIGH = 0, 1, 2
 
