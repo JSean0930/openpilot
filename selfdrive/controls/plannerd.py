@@ -26,8 +26,6 @@ def main():
 
   if params.get_bool("dp_lon_acm"):
     dp_flags |= DPFlags.ACM
-  if params.get_bool("dp_lon_aem"):
-    dp_flags |= DPFlags.AEM
   if params.get_bool("dp_lon_apm"):
     dp_flags |= DPFlags.APM
 
