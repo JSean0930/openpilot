@@ -1,44 +1,58 @@
 from cereal import log
 
-# =========================================================
-# 低速區間門檻 (km/h -> m/s)
-# 作用：塞車時自動進入戰鬥狀態，緊跟前車
-# =========================================================
-APM_AGGRESSIVE_ACTIVATE_SPEED = 40 * 1000 / 3600    # 低於 40 km/h — 切換至 aggressive
-APM_AGGRESSIVE_DEACTIVATE_SPEED = 50 * 1000 / 3600  # 高於 50 km/h — 解除 aggressive
+Personality = log.LongitudinalPersonality
 
 # =========================================================
-# 🌟 新增：高速區間門檻 (km/h -> m/s)
-# 作用：高速巡航時拉開距離，避免神經質煞車，提升舒適度
+# APM（Adaptive Personality Mode）— humanlike 2026-12-10
+# 依「使用者選的駕駛模式」與車速區間，決定實際給 MPC 的 personality：
+#
+#   使用者模式      低速        中速         高速
+#   aggressive  →  standard    aggressive   relaxed
+#   standard    →  standard    standard     standard（全程不變）
+#   relaxed     →  relaxed     aggressive   standard
+#
+# T_FOLLOW 在 long_mpc 有變化率限制（T_FOLLOW_MAX_RATE），換區間時車距是慢慢變，不會跳。
 # =========================================================
-APM_RELAXED_ACTIVATE_SPEED = 90 * 1000 / 3600       # 高於 90 km/h — 切換至 relaxed
-APM_RELAXED_DEACTIVATE_SPEED = 85 * 1000 / 3600     # 低於 85 km/h — 解除 relaxed，還原使用者設定
+
+# 區間門檻 (km/h -> m/s)，含遲滯避免在邊界來回切換
+LOW_ENTER_SPEED = 40 * 1000 / 3600    # 低於 40 km/h 進入低速區
+LOW_EXIT_SPEED = 50 * 1000 / 3600     # 高於 50 km/h 離開低速區
+HIGH_ENTER_SPEED = 90 * 1000 / 3600   # 高於 90 km/h 進入高速區
+HIGH_EXIT_SPEED = 85 * 1000 / 3600    # 低於 85 km/h 離開高速區
+
+LOW, MID, HIGH = 0, 1, 2
+
+PERSONALITY_MAP = {
+  Personality.aggressive: {LOW: Personality.standard, MID: Personality.aggressive, HIGH: Personality.relaxed},
+  Personality.standard:   {LOW: Personality.standard, MID: Personality.standard,   HIGH: Personality.standard},
+  Personality.relaxed:    {LOW: Personality.relaxed,  MID: Personality.aggressive, HIGH: Personality.standard},
+}
 
 
 class APM:
   def __init__(self):
-    self._aggressive_active = False
-    self._relaxed_active = False
+    self.band = None
+
+  def update_band(self, v_ego):
+    if self.band is None:
+      self.band = LOW if v_ego < LOW_EXIT_SPEED else (HIGH if v_ego > HIGH_ENTER_SPEED else MID)
+    elif self.band == LOW:
+      if v_ego > HIGH_ENTER_SPEED:
+        self.band = HIGH
+      elif v_ego > LOW_EXIT_SPEED:
+        self.band = MID
+    elif self.band == HIGH:
+      if v_ego < LOW_ENTER_SPEED:
+        self.band = LOW
+      elif v_ego < HIGH_EXIT_SPEED:
+        self.band = MID
+    else:
+      if v_ego < LOW_ENTER_SPEED:
+        self.band = LOW
+      elif v_ego > HIGH_ENTER_SPEED:
+        self.band = HIGH
+    return self.band
 
   def get_personality(self, v_ego, personality):
-    
-    # 1. 更新低速 Aggressive 狀態機
-    if self._aggressive_active:
-      if v_ego > APM_AGGRESSIVE_DEACTIVATE_SPEED:
-        self._aggressive_active = False
-    else:
-      if v_ego < APM_AGGRESSIVE_ACTIVATE_SPEED:
-        self._aggressive_active = True
-
-    # 2. 更新高速 Relaxed 狀態機
-    if self._relaxed_active:
-      if v_ego < APM_RELAXED_DEACTIVATE_SPEED:
-        self._relaxed_active = False
-    else:
-      if v_ego > APM_RELAXED_ACTIVATE_SPEED:
-        self._relaxed_active = True
-
-    # 2026-11-24：跟車時距已改為依車速查表（long_mpc.py T_FOLLOW_*），市區近、高速遠已涵蓋，
-    # 不再切換 personality：低速切 aggressive 會把 jerk 成本減半，造成走走停停時煞車又急又重；
-    # 高速切 relaxed 會讓車距比原本遠。狀態機保留以便日後需要時恢復。
-    return personality
+    band = self.update_band(v_ego)
+    return PERSONALITY_MAP.get(personality, {}).get(band, personality)
