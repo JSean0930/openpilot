@@ -46,6 +46,9 @@ V_EGO_STATIONARY = 4.
 
 RADAR_TO_CENTER = 2.7
 RADAR_TO_CAMERA = 1.52
+Y_MATCH_TOL = 2.0    # m，雷達與視覺前車左右位置差上限（約半條車道多一點）
+Y_MATCH_V_TOL = 3.0  # m/s（約 11 km/h），左右差超過上限時，車速差也超過這個才拒絕配對
+Y_MATCH_MIN_V_EGO = 15.0  # m/s（54 km/h），低於此車速不做旁車道檢查
 
 
 class KalmanParams:
@@ -190,8 +193,14 @@ def match_vision_to_track(v_ego: float, lead: capnp._DynamicStructReader, tracks
   dist_tolerance = float(np.interp(v_ego, [0.0, 25.0], [8.0, 4.0]))
   dist_sane = abs(track.dRel - offset_vision_dist) < max([(offset_vision_dist) * 0.25, dist_tolerance])
   vel_sane = (abs(track.vRel + v_ego - lead.v[0]) < 10.0) or (v_ego + track.vRel > 3.0)
-  
-  if dist_sane and vel_sane:
+  # 旁車道檢查：雷達目標和視覺前車「左右差 > 2 m 且車速差 > 11 km/h」→ 是旁邊車道的另一台車，不配對
+  # （2026-12-11：00000070、0000007a 同一地點把旁車道 67–72 km/h 慢車誤配成前車而減速）
+  # 只看左右會誤擋彎道中的真前車，所以兩個條件同時成立才拒絕；全部紀錄高信心配對中只佔 0.06%
+  # 只在 54 km/h 以上生效：低速走走停停維持原本行為
+  y_sane = (v_ego < Y_MATCH_MIN_V_EGO) or (abs(track.yRel - (-lead.y[0])) < Y_MATCH_TOL) or \
+           (abs(track.vRel + v_ego - lead.v[0]) < Y_MATCH_V_TOL)
+
+  if dist_sane and vel_sane and y_sane:
     return track
   return None
 
