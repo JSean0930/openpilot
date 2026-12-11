@@ -170,12 +170,12 @@ class CarInterface(CarInterfaceBase):
       if ret.flags & ToyotaFlags.HYBRID.value:
         ret.longitudinalActuatorDelay = 0.05
       else:
-        # humanlike 1211: fitted on Corolla TSS2 (gas) rlogs 69-7a below 40 km/h, the PCM's actual accel follows
-        # the sent command with a ~0.43 s dead time (first-order tau ~0.03 s), not the default 0.15 s. The planner
-        # takes the plan's accel at action_t = delay + 0.05, so 0.40 makes the actual accel line up with the current
-        # plan: it turns to braking ~0.25 s earlier when a crawling lead slows down. Larger values would act on the
-        # plan's not-yet-certain future (over-compensation).
-        ret.longitudinalActuatorDelay = 0.40
+        # humanlike 1211: fitted on Corolla TSS2 (gas) rlogs 69-7a below 40 km/h, the actual acceleration (centered
+        # derivative of vEgo, not the filtered aEgo which adds ~0.1 s) follows the sent command with a 0.28 s dead time
+        # plus a 0.06 s lag, ~0.34 s in total, not the default 0.15 s. The planner takes the plan's accel at
+        # action_t = delay + 0.05, so 0.30 lines the actual accel up with the current plan. Larger values act on the
+        # plan's not-yet-certain future (over-compensation); 0.40 was based on aEgo and overshot by ~0.1 s.
+        ret.longitudinalActuatorDelay = 0.30
 
     if dp_params & structs.DPFlags.ToyotaLockCtrl:
       ret.flags |= ToyotaFlags.LOCK_CTRL.value

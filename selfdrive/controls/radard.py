@@ -40,6 +40,22 @@ DREL_SNAP_ANY = 4.0      # m，任一方向差距超過此值 → 直接採用�
 
 _LEAD_ACCEL_TAU = 0.8 
 
+# humanlike 1211：低速自適應前車加速度估計
+# 原本固定增益的 KF 估前車加速度平均晚 0.45 s；低速時又改用影像模型的加速度，實測（rlog 69-7a，40 km/h 以下
+# 151 次前車煞車 >0.8 m/s²）兩秒內漏抓 109 次。改成：平常用原增益（雜訊小），一旦雷達速度偏離估計
+# （殘差平滑後超過門檻）就漸進切到 12 倍 β 的高增益。radard 回放（223 段）前車 >4 km/h 開始的煞車：
+# 漏抓 32/75 → 2/75；停等抖動 0.57 → 0.51、平穩誤報 1.5% → 1.0%。
+# 只在低速生效，15 m/s 以上用原本 KF 公式。
+LEAD_KF_ADAPT_V_EGO_BP = [10.0, 15.0]   # m/s
+LEAD_KF_ADAPT_V = [1.0, 0.0]
+LEAD_KF_ADAPT_GAIN_SCALE = 12.0         # 高增益時 β 為原本的倍數（α 依 α-β 最佳關係）
+LEAD_KF_ADAPT_RESID_TH = 0.10           # m/s，殘差平滑值超過此值開始提高增益，兩倍時全開
+LEAD_KF_ADAPT_RESID_TAU = 0.30          # s，殘差平滑時間常數（0.15 時停等抖動 0.76，高於原本）
+LEAD_KF_STOPPED_V = 0.1                 # m/s，前車已停住時不可能再減速，負加速度只是雷達雜訊 → 歸零
+# 低速時影像加速度的融合權重（原本 0/10/15 m/s → 1.0/0.7/0.0）。影像模型低速煞車漏抓 114/151，改為全用雷達。
+VISION_A_WEIGHT_V_EGO_BP = [0.0, 10.0, 15.0]
+VISION_A_WEIGHT_V = [0.0, 0.0, 0.0]
+
 SPEED, ACCEL = 0, 1
 
 V_EGO_STATIONARY = 4.
@@ -67,6 +83,9 @@ class KalmanParams:
           0.27162685, 0.27023228, 0.26888809, 0.26758976, 0.26633338, 0.26511557,
           0.26393339, 0.26278425]
     self.K = [[np.interp(dt, dts, K0)], [np.interp(dt, dts, K1)]]
+    self.dt = dt
+    beta_hi = self.K[1][0] * dt * LEAD_KF_ADAPT_GAIN_SCALE
+    self.K_hi = [(math.sqrt(beta_hi * beta_hi + 8.0 * beta_hi) - beta_hi) / 2.0, beta_hi / dt]
 
 
 class Track:
@@ -80,6 +99,9 @@ class Track:
     self.K_C = kalman_params.C
     self.K_K = kalman_params.K
     self.kf = KF1D([[v_lead], [0.0]], self.K_A, self.K_C, self.K_K)
+    self.kf_dt = kalman_params.dt
+    self.kf_K_hi = kalman_params.K_hi
+    self.kf_resid = 0.0
 
     self.filtered_dRel = 0.0
     self.dRel_initialized = False
@@ -110,11 +132,24 @@ class Track:
     self.vLead = v_lead
     self.measured = measured
 
+    gate = 0.0
     if self.cnt > 0:
-      self.kf.update(self.vLead)
+      x0, x1 = self.kf.x0_0, self.kf.x1_0
+      resid = self.vLead - x0   # 與 KF1D 相同的殘差定義（未預測），w=0 時結果與原本 KF1D 完全一致
+      self.kf_resid += DT_MDL / (LEAD_KF_ADAPT_RESID_TAU + DT_MDL) * (abs(resid) - self.kf_resid)
+      gate = float(np.interp(v_ego, LEAD_KF_ADAPT_V_EGO_BP, LEAD_KF_ADAPT_V))
+      w = gate * min(max((self.kf_resid - LEAD_KF_ADAPT_RESID_TH) / LEAD_KF_ADAPT_RESID_TH, 0.0), 1.0)
+      if w > 0.0:
+        k0 = self.K_K[0][0] + w * (self.kf_K_hi[0] - self.K_K[0][0])
+        k1 = self.K_K[1][0] + w * (self.kf_K_hi[1] - self.K_K[1][0])
+        self.kf.set_x([[x0 + self.kf_dt * x1 + k0 * resid], [x1 + k1 * resid]])
+      else:
+        self.kf.update(self.vLead)
 
     self.vLeadK = float(self.kf.x[SPEED][0])
     self.aLeadK = float(self.kf.x[ACCEL][0])
+    if gate > 0.0 and self.vLeadK < LEAD_KF_STOPPED_V:
+      self.aLeadK = max(self.aLeadK, 0.0)
 
     base_tau = float(np.interp(v_ego, LEAD_ACCEL_TAU_V_EGO_BP, LEAD_ACCEL_TAU_V_EGO_V))
 
@@ -270,10 +305,8 @@ def get_lead(v_ego: float, ready: bool, tracks: dict[int, Track], lead_msg: capn
         fused_dict["yRel"] = vision_dict["yRel"]
         fused_dict["modelProb"] = vision_dict["modelProb"]
 
-        # 🌟 優化 3：速度相依的「加速度融合」 (Speed-Dependent Acceleration Fusion)
-        # 低速時 (0-10m/s, 約 0-36km/h)：雷達加速度雜訊大，融入最多 60% 的視覺加速度 (平滑)。
-        # 高速時 (>15m/s, 約 54km/h)：雷達都卜勒極準，100% 交還給雷達。
-        vision_a_weight = float(np.interp(v_ego, [0.0, 10.0, 15.0], [1.0, 0.7, 0.0]))
+        # 加速度融合：權重見 VISION_A_WEIGHT_V（humanlike 1211 起全用雷達；低速改由自適應 KF 處理雜訊）。
+        vision_a_weight = float(np.interp(v_ego, VISION_A_WEIGHT_V_EGO_BP, VISION_A_WEIGHT_V))
         fused_a = (1.0 - vision_a_weight) * radar_dict["aLeadK"] + vision_a_weight * vision_dict["aLeadK"]
         fused_dict["aLeadK"] = fused_a
 
