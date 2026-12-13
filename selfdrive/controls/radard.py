@@ -51,7 +51,9 @@ LEAD_KF_ADAPT_V = [1.0, 0.0]
 LEAD_KF_ADAPT_GAIN_SCALE = 12.0         # 高增益時 β 為原本的倍數（α 依 α-β 最佳關係）
 LEAD_KF_ADAPT_RESID_TH = 0.10           # m/s，殘差平滑值超過此值開始提高增益，兩倍時全開
 LEAD_KF_ADAPT_RESID_TAU = 0.30          # s，殘差平滑時間常數（0.15 時停等抖動 0.76，高於原本）
-LEAD_KF_STOPPED_V = 0.1                 # m/s，前車已停住時不可能再減速，負加速度只是雷達雜訊 → 歸零
+# 前車停住時的加速度都是雷達雜訊（車速跳動可達 ±0.45 m/s）→ 歸零。49.5 分鐘停等回放：假加速 >0.3 由 201 次降到 1 次
+LEAD_KF_STOPPED_V = 0.3                 # m/s，估計車速
+LEAD_KF_STOPPED_V_RAW = 0.5             # m/s，雷達原始車速
 # 低速時影像加速度的融合權重（原本 0/10/15 m/s → 1.0/0.7/0.0）。影像模型低速煞車漏抓 114/151，改為全用雷達。
 VISION_A_WEIGHT_V_EGO_BP = [0.0, 10.0, 15.0]
 VISION_A_WEIGHT_V = [0.0, 0.0, 0.0]
@@ -148,8 +150,10 @@ class Track:
 
     self.vLeadK = float(self.kf.x[SPEED][0])
     self.aLeadK = float(self.kf.x[ACCEL][0])
-    if gate > 0.0 and self.vLeadK < LEAD_KF_STOPPED_V:
-      self.aLeadK = max(self.aLeadK, 0.0)
+    if gate > 0.0 and self.vLeadK < LEAD_KF_STOPPED_V and self.vLead < LEAD_KF_STOPPED_V_RAW:
+      # 連 KF 內部的加速度一起清掉，否則負向雜訊之後會反彈成假加速（12/12 12:46 因此放開煞車往前滑）
+      self.kf.set_x([[max(self.vLeadK, 0.0)], [0.0]])
+      self.aLeadK = 0.0
 
     base_tau = float(np.interp(v_ego, LEAD_ACCEL_TAU_V_EGO_BP, LEAD_ACCEL_TAU_V_EGO_V))
 

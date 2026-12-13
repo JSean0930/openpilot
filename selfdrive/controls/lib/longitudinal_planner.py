@@ -16,7 +16,9 @@ from openpilot.selfdrive.car.cruise import V_CRUISE_MAX, V_CRUISE_UNSET
 from openpilot.common.swaglog import cloudlog
 from dragonpilot.selfdrive.controls.lib.acm import ACM
 from dragonpilot.selfdrive.controls.lib.apm import APM
+from dragonpilot.selfdrive.controls.lib.early_brake import early_brake
 from dragonpilot.selfdrive.controls.lib.launch_follow import LaunchFollow
+from dragonpilot.selfdrive.controls.lib.standstill_hold import StandstillHold
 
 # 低速上限依你的起步數據調高（原 1.3/1.2/1.0）：前車起步 1.5~2.2 m/s²，OP 卡在 1.3 跟不上；車端 ACCEL_MAX 1.5 仍會再夾
 A_CRUISE_MAX_VALS = [1.6,   1.5,    1.2,    0.75,   0.55,   0.35,   0.15]
@@ -82,6 +84,7 @@ class LongitudinalPlanner:
     self.j_desired_trajectory = np.zeros(CONTROL_N)
     self.acm = ACM(DT_MDL)
     self.launch_follow = LaunchFollow(DT_MDL)
+    self.standstill_hold = StandstillHold(DT_MDL)
     self.apm = APM()
 
   @staticmethod
@@ -153,7 +156,7 @@ class LongitudinalPlanner:
     if dp_flags & DPFlags.APM:
       personality = self.apm.get_personality(v_ego, personality)
 
-    self.mpc.set_weights(prev_accel_constraint, personality=personality, v_ego=v_ego)
+    self.mpc.set_weights(prev_accel_constraint, personality=personality, v_ego=v_ego, lead=sm['radarState'].leadOne)
     self.mpc.set_cur_state(self.v_desired_filter.x, self.a_desired)
     self.mpc.update(sm['radarState'], v_cruise, personality=personality)
 
@@ -210,12 +213,22 @@ class LongitudinalPlanner:
       self.mpc.source = LongitudinalPlanSource.e2e
     e2e_stop = self.blend_weight > 0.5 and output_should_stop_e2e
 
+    # 停等保持：停穩後前車真的離開才放煞車，不因雷達雜訊鬆開往前滑
     # 起步跟隨：MPC 同意要走時立刻給足起步力道；blended 下 e2e 要停就不介入
     if reset_state:
+      self.standstill_hold.reset()
       self.launch_follow.reset()
     else:
+      output_a_target, self.output_should_stop = self.standstill_hold.update(
+        v_ego, lead_one, output_a_target, self.output_should_stop)
       output_a_target, self.output_should_stop = self.launch_follow.update(
         v_ego, lead_one, output_a_target, self.output_should_stop, e2e_stop)
+      if not e2e_stop:
+        ned = sm['carControl'].orientationNED
+        output_a_target, self.output_should_stop = self.standstill_hold.pre_release(
+          output_a_target, self.output_should_stop, ned[1] if len(ned) == 3 else 0.0)
+      # 低速時前車一減速就先跟著收
+      output_a_target = early_brake(output_a_target, v_ego, lead_one)
 
     for idx in range(2):
       accel_clip[idx] = np.clip(accel_clip[idx], self.prev_accel_clip[idx] - 0.05, self.prev_accel_clip[idx] + 0.05)
