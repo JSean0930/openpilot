@@ -10,6 +10,7 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.modeld.constants import index_function
 from openpilot.selfdrive.controls.radard import _LEAD_ACCEL_TAU
 from dragonpilot.selfdrive.controls.lib.early_brake import brake_jerk_factor
+from dragonpilot.selfdrive.controls.lib.lead_predict import blend_lead_speed
 from dragonpilot.selfdrive.controls.lib.highway_smooth import highway_jerk_factor, damp_lead_accel
 
 if __name__ == '__main__':  # generating code
@@ -320,7 +321,7 @@ class LongitudinalMpc:
     lead_xv = np.column_stack((x_lead_traj, v_lead_traj))
     return lead_xv
 
-  def process_lead(self, lead):
+  def process_lead(self, lead, model_lead=None):
     v_ego = self.x0[1]
     if lead is not None and lead.status:
       x_lead = lead.dRel
@@ -342,9 +343,13 @@ class LongitudinalMpc:
     v_lead = np.clip(v_lead, 0.0, 1e8)
     a_lead = np.clip(a_lead, -10., 5.)
     lead_xv = self.extrapolate_lead(x_lead, v_lead, a_lead, a_lead_tau)
+    if model_lead is not None and lead is not None and lead.status:
+      # 混入模型預測的前車車速變化（見 lead_predict.py）；起點距離與車速不變
+      v_traj = blend_lead_speed(lead_xv[:,1], v_ego, lead, model_lead, T_IDXS)
+      lead_xv = np.column_stack((x_lead + np.cumsum(T_DIFFS * v_traj), v_traj))
     return lead_xv
 
-  def update(self, radarstate, v_cruise, personality=log.LongitudinalPersonality.standard):
+  def update(self, radarstate, v_cruise, personality=log.LongitudinalPersonality.standard, model_leads=None):
     v_ego = self.x0[1]
     t_follow_target = get_T_FOLLOW(personality, v_ego)
     if self.t_follow is None:
@@ -355,7 +360,7 @@ class LongitudinalMpc:
     t_follow = self.t_follow
     self.status = radarstate.leadOne.status or radarstate.leadTwo.status
 
-    lead_xv_0 = self.process_lead(radarstate.leadOne)
+    lead_xv_0 = self.process_lead(radarstate.leadOne, model_leads[0] if model_leads is not None and len(model_leads) > 0 else None)
     lead_xv_1 = self.process_lead(radarstate.leadTwo)
 
     # To estimate a safe distance from a moving lead, we calculate how much stopping
