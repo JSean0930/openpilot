@@ -28,6 +28,7 @@ from openpilot.selfdrive.modeld.helpers import usbgpu_present, modeld_pkl_path, 
 from dragonpilot.selfdrive.controls.lib.road_edge_detector import RoadEdgeDetector
 
 LITE = os.getenv("LITE") is not None
+MODELD_GPU_PRIORITY = '8'
 
 PROCESS_NAME = "selfdrive.modeld.modeld"
 SEND_RAW_PRED = os.getenv('SEND_RAW_PRED')
@@ -156,6 +157,11 @@ def main(demo=False):
   params = Params()
   params.put_bool("UsbGpuPresent", _present)
   params.put_bool("UsbGpuCompiled", _compiled)
+
+  # GPU priority, 0 is highest. Every 4 levels share a ringbuffer, and only a higher ringbuffer can preempt.
+  # launch_env.sh gives all models 12: driver monitoring starts at the same time and slows this model down.
+  # Must be set here and not at import, manager preimports both model processes.
+  os.environ['QCOM_PRIORITY'] = MODELD_GPU_PRIORITY
 
   if not USBGPU:
     # USB GPU currently saturates a core so can't do this yet,
