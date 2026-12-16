@@ -210,6 +210,9 @@ def handle_agnos_update() -> None:
   updated_version = run(["bash", "-c", r"unset AGNOS_VERSION && source launch_env.sh && \
                           echo -n $AGNOS_VERSION"], OVERLAY_MERGED).strip()
 
+  if not updated_version:
+    raise RuntimeError("target branch has no AGNOS version for this device")
+
   cloudlog.info(f"AGNOS version check: {cur_version} vs {updated_version}")
   if cur_version == updated_version:
     return
@@ -219,8 +222,9 @@ def handle_agnos_update() -> None:
 
   cloudlog.info(f"Beginning background installation for AGNOS {updated_version}")
 
-  manifest_path = os.path.join(OVERLAY_MERGED, "openpilot/system/hardware/comma/agnos.json")
-  if not os.path.isfile(manifest_path):  # releases before the openpilot/ move
+  manifest_name = "agnos-tici.json" if HARDWARE.get_device_type() == "tici" else "agnos.json"
+  manifest_path = os.path.join(OVERLAY_MERGED, "openpilot/system/hardware/comma", manifest_name)
+  if not os.path.isfile(manifest_path):  # releases before the openpilot/ move, or a branch without comma three support
     manifest_path = os.path.join(OVERLAY_MERGED, "system/hardware/tici/agnos.json")
   target_slot_number = get_target_slot_number()
   flash_agnos_update(manifest_path, target_slot_number, cloudlog)

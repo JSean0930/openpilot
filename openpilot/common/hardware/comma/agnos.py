@@ -15,6 +15,31 @@ SPARSE_CHUNK_FMT = struct.Struct('H2xI4x')
 
 AGNOS_MANIFEST_FILE = "openpilot/system/hardware/comma/agnos.json"
 
+DEVICE_MODEL_PATH = "/sys/firmware/devicetree/base/model"
+# the last bootloader that boots the comma three, newer ones only support the 3X and four
+TICI_ABL_HASH = "32a2174b5f764e95dfc54cf358ba01752943b1b3b90e626149c3da7d5f1830b6"
+
+
+def get_device_model() -> str:
+  with open(DEVICE_MODEL_PATH) as f:
+    return f.read().strip("\x00\r\n ").lower().removeprefix("comma ")
+
+
+def load_manifest(manifest_path: str) -> list[dict]:
+  """Load a manifest, and refuse it if it's not for this device. Flashing the wrong bootloader bricks the slot"""
+  with open(manifest_path) as f:
+    update = json.load(f)
+
+  model = get_device_model()
+  if model not in ("tici", "tizi", "mici"):
+    raise RuntimeError(f"unknown device model {model!r}, refusing AGNOS update")
+
+  abl = [p for p in update if p["name"] == "abl"]
+  is_tici_manifest = len(abl) == 1 and abl[0]["hash_raw"].lower() == TICI_ABL_HASH
+  if is_tici_manifest != (model == "tici"):
+    raise RuntimeError(f"{manifest_path} isn't for comma {model}, refusing AGNOS update")
+  return update
+
 
 class StreamingDecompressor:
   def __init__(self, url: str) -> None:
@@ -209,7 +234,7 @@ def flash_partition(target_slot_number: int, partition: dict, cloudlog, standalo
 
 
 def swap(manifest_path: str, target_slot_number: int, cloudlog) -> None:
-  update = json.load(open(manifest_path))
+  update = load_manifest(manifest_path)
   for partition in update:
     if not partition.get('full_check', False):
       clear_partition_hash(target_slot_number, partition)
@@ -224,7 +249,7 @@ def swap(manifest_path: str, target_slot_number: int, cloudlog) -> None:
 
 
 def flash_agnos_update(manifest_path: str, target_slot_number: int, cloudlog, standalone=False) -> None:
-  update = json.load(open(manifest_path))
+  update = load_manifest(manifest_path)
 
   cloudlog.info(f"Target slot {target_slot_number}")
 
@@ -253,7 +278,7 @@ def flash_agnos_update(manifest_path: str, target_slot_number: int, cloudlog, st
 
 
 def verify_agnos_update(manifest_path: str, target_slot_number: int) -> bool:
-  update = json.load(open(manifest_path))
+  update = load_manifest(manifest_path)
   return all(verify_partition(target_slot_number, partition) for partition in update)
 
 

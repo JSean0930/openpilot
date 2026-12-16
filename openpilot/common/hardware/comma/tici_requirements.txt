@@ -1,0 +1,12 @@
+# python packages for the comma three, newer than what its AGNOS has. versions and hashes are from uv.lock
+nanobind==3.1.0 --hash=sha256:96984dbe8154ffb86e653b1b60aaeed6985c710c5e75ad0279eb87943c66292d
+comma-deps-raylib==6.0.0.1.post115 --hash=sha256:f3cefe2ce0df1fc47faab7b1048cae31f98cfe1a750d1cfa52dddcb5a16ef719
+comma-deps-acados==0.2.2.post103 --hash=sha256:2ad9fcebef1f65112a9cebe8a093977310602e1325d442dc345beaf512679211
+comma-deps-capnproto==1.0.1.post103 --hash=sha256:4a115a789af5835dde75371abdd0c1766df40764eaccfd912de4212522935d08
+comma-deps-eigen==3.4.0.post103 --hash=sha256:5f18b5ae2b007f5422ce67f1e1e805bb07404885d3a8718a0341daca748a0980
+comma-deps-ffmpeg==7.1.0.post103 --hash=sha256:c0da5b62987de3375d1f8fa2e68d85d1a4a11bbb19a42235ae1f907f372bc364
+comma-deps-json11==20170411.0.post103 --hash=sha256:0f7764609db411d98c540d985c289a2c37f282fbf2a75e2503017f1243546653
+comma-deps-ncurses==6.5.post103 --hash=sha256:a8d5822ac1a1cd5bb16e7e06ba702d6de6fb584b5727190583b6d6d983cf8530
+comma-deps-zstd==1.5.6.post103 --hash=sha256:d9a6b6b6d4ecdfd28d4843f8dcd42dfd6f4886672cc90c0957798f9c0326571a
+cython==3.3.1 --hash=sha256:5f08b3eaa639005bea6ab119ebbd6e30656e448981e7a124d80b409760d06c15 --hash=sha256:61abc7feedd20dac6c4ff7ab3a30e17136a067b242ab9253e2b4a6d9a72c2b61
+scons==4.11.1 --hash=sha256:454cef364348053422696e3d2ecb4fa593c96a624f955842eaaea64f95c8d11d

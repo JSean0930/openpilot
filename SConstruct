@@ -270,6 +270,8 @@ Export('messaging')
 
 # Build other submodules
 SConscript(['panda/SConscript'])
+if arch == "comma_arm64":
+  SConscript(['panda_tici/SConscript'])
 
 # Build rednose library
 SConscript(['rednose_repo/rednose/SConscript'])
@@ -281,6 +283,7 @@ SConscript([
 
 if arch == "comma_arm64":
   SConscript(['openpilot/system/camerad/SConscript'])
+  SConscript(['openpilot/selfdrive/pandad_tici/SConscript'])
 
 # Build selfdrive
 SConscript([

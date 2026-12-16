@@ -1,0 +1,13 @@
+env = Environment(
+  CC='gcc',
+  CFLAGS=[
+    '-nostdlib',
+    '-fno-builtin',
+    '-std=gnu11',
+    '-Wfatal-errors',
+    '-Wno-pointer-to-int-cast',
+  ],
+  CPPPATH=["#panda_tici", "#panda_tici/board", "#opendbc_repo"],
+)
+
+env.SharedLibrary("libpanda.so", [env.SharedObject("panda.os", "panda.c")])

@@ -126,7 +126,7 @@ class HardwareComma(HardwareBase):
       return int(f.read())
 
   def set_ir_power(self, percent: int):
-    if self.get_device_type() == "tizi":
+    if self.get_device_type() in ("tici", "tizi"):
       return
 
     value = int((percent / 100) * 300)
@@ -324,7 +324,7 @@ class HardwareComma(HardwareBase):
     if self.amplifier is not None:
       self.amplifier.set_global_shutdown(amp_disabled=powersave_enabled)
       if not powersave_enabled:
-        self.amplifier.initialize_configuration()
+        self.amplifier.initialize_configuration(self.get_device_type())
 
     # *** CPU config ***
 
@@ -362,7 +362,7 @@ class HardwareComma(HardwareBase):
 
   def initialize_hardware(self):
     if self.amplifier is not None:
-      self.amplifier.initialize_configuration()
+      self.amplifier.initialize_configuration(self.get_device_type())
 
     # Allow hardwared to write engagement status to kmsg
     subprocess.run("sudo chmod a+w /dev/kmsg", shell=True)
@@ -372,6 +372,10 @@ class HardwareComma(HardwareBase):
     gpio_set(GPIO.SOM_ST_IO, True)
 
     # *** IRQ config ***
+
+    # the comma three's AGNOS doesn't do this at boot
+    if self.get_device_type() == "tici":
+      sudo_write("3", "/proc/irq/default_smp_affinity")
 
     # move these off the default core, and off the cores AGNOS keeps for everything but openpilot
     affine_irq(2, "msm_vidc")  # encoders
@@ -401,6 +405,9 @@ class HardwareComma(HardwareBase):
 
     # pandad core
     affine_irq(3, "spi_geni")         # SPI
+    if self.get_device_type() == "tici":
+      affine_irq(3, "xhci-hcd:usb3")  # anything on the aux USB port
+      affine_irq(3, "xhci-hcd:usb1")  # internal panda (and modem)
     try:
       pid = subprocess.check_output(["pgrep", "-f", "spi0"], encoding='utf8').strip()
       subprocess.call(["sudo", "chrt", "-f", "-p", "1", pid])
