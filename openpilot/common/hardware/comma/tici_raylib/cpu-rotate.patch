@@ -1,0 +1,101 @@
+diff --git a/src/platforms/rcore_comma_display.c b/src/platforms/rcore_comma_display.c
+index 19b32af3..0df4fc35 100644
+--- a/src/platforms/rcore_comma_display.c
++++ b/src/platforms/rcore_comma_display.c
+@@ -5,6 +5,9 @@
+ #include <sys/mman.h>
+ #include <drm_fourcc.h>
+ #include <linux/videodev2.h>
++#if defined(__ARM_NEON)
++#include <arm_neon.h>
++#endif
+ 
+ // the msm ION interface of the 4.9 kernel (linux/ion.h, linux/msm_ion.h)
+ typedef int ion_user_handle_t;
+@@ -49,6 +52,8 @@ static struct {
+   int ion_fd, rotator_fd;
+   ion_buffer target, panel[2];
+   uint32_t framebuffers[2];  // of the panel buffers, on the platform's own DRM fd
++  uint32_t panel_pitch;      // bytes per row of the panel buffers
++  bool cpu_rotate;           // the rotator doesn't work on this kernel, rotate on the CPU instead
+   int back;
+ } display = {.ion_fd = -1, .rotator_fd = -1};
+ 
+@@ -100,6 +105,8 @@ static int display_setup(void) {
+   if (ioctl(display.rotator_fd, VIDIOC_S_FMT, &in) || ioctl(display.rotator_fd, VIDIOC_S_FMT, &out)) return -errno;
+   if (in.fmt.pix.bytesperline != (uint32_t)panel_height * 4) return -EINVAL;  // rlsw's rows aren't padded
+ 
++  display.panel_pitch = out.fmt.pix.bytesperline;
++
+   // the target is read back while drawing, so it's cached and cleaned before each rotation
+   int ret = ion_alloc(&display.target, in.fmt.pix.sizeimage, true);
+   if (ret) return ret;
+@@ -186,8 +193,55 @@ static void rotator_restart(void) {
+   ioctl(display.rotator_fd, VIDIOC_STREAMON, &capture);
+ }
+ 
++// the comma three's kernel can't attach the rotator's IOMMU (-ENOSPC), so every rotation fails there. do the same on the CPU:
++// the target's rows are bottom up, which makes a 90 degree turn a plain transpose, and 270 one along the other diagonal.
++// panel buffers are uncached, so a strip of rows is put together in the cache and then written out in one go
++#define STRIP_ROWS 16  // a cache line of pixels
++static void cpu_rotate(ion_buffer *panel) {
++  static uint32_t strip[STRIP_ROWS][4096] __attribute__((aligned(64)));
++  const int width = platform.drm.mode.hdisplay, height = platform.drm.mode.vdisplay;
++  const uint32_t *source = (const uint32_t *)display.target.map;
++  const bool turn_270 = platform.canonical_zero;
++
++  for (int top = 0; top < height; top += STRIP_ROWS) {
++    const int rows = height - top < STRIP_ROWS ? height - top : STRIP_ROWS;
++    int x = 0;
++#if defined(__ARM_NEON)
++    if (!turn_270) {
++      for (; x + 4 <= width; x += 4) {
++        const uint32_t *line = source + (size_t)x * height + top;
++        for (int i = 0; i < 4; i++) __builtin_prefetch(line + (size_t)(i + 8) * height);
++        for (int y = 0; y + 4 <= rows; y += 4) {
++          uint32x4x2_t ab = vtrnq_u32(vld1q_u32(line + y), vld1q_u32(line + height + y));
++          uint32x4x2_t cd = vtrnq_u32(vld1q_u32(line + 2 * height + y), vld1q_u32(line + 3 * height + y));
++          vst1q_u32(&strip[y][x], vcombine_u32(vget_low_u32(ab.val[0]), vget_low_u32(cd.val[0])));
++          vst1q_u32(&strip[y + 1][x], vcombine_u32(vget_low_u32(ab.val[1]), vget_low_u32(cd.val[1])));
++          vst1q_u32(&strip[y + 2][x], vcombine_u32(vget_high_u32(ab.val[0]), vget_high_u32(cd.val[0])));
++          vst1q_u32(&strip[y + 3][x], vcombine_u32(vget_high_u32(ab.val[1]), vget_high_u32(cd.val[1])));
++        }
++        for (int y = rows & ~3; y < rows; y++) {
++          for (int i = 0; i < 4; i++) strip[y][x + i] = line[(size_t)i * height + y];
++        }
++      }
++    }
++#endif
++    for (; x < width; x++) {
++      const uint32_t *line = source + (size_t)(turn_270 ? width - 1 - x : x) * height;
++      for (int y = 0; y < rows; y++) strip[y][x] = line[turn_270 ? height - 1 - (top + y) : top + y];
++    }
++    for (int y = 0; y < rows; y++) memcpy(panel->map + (size_t)(top + y) * display.panel_pitch, strip[y], (size_t)width * 4);
++  }
++  __sync_synchronize();
++}
++
+ // rotate the target into the back panel buffer, and give its framebuffer to flip to. 0 or a negative errno
+ static int display_rotate(uint32_t *framebuffer) {
++  if (display.cpu_rotate) {
++    cpu_rotate(&display.panel[display.back]);
++    *framebuffer = display.framebuffers[display.back];
++    return 0;
++  }
++
+   struct ion_flush_data flush = {.handle = display.target.handle, .vaddr = display.target.map, .length = display.target.size};
+   struct ion_custom_data clean = {.cmd = ION_IOC_CLEAN_CACHES, .arg = (uintptr_t)&flush};
+   if (ioctl(display.ion_fd, ION_IOC_CUSTOM, &clean)) return -errno;
+@@ -196,6 +250,12 @@ static int display_rotate(uint32_t *framebuffer) {
+   if (!ret) ret = rotator_queue(V4L2_BUF_TYPE_VIDEO_CAPTURE, display.back, &display.panel[display.back]);
+   if (!ret) ret = rotator_wait(V4L2_BUF_TYPE_VIDEO_CAPTURE);
+   if (!ret) ret = rotator_wait(V4L2_BUF_TYPE_VIDEO_OUTPUT);
++  if (ret == -EIO && platform.drm.mode.hdisplay <= 4096) {
++    TRACELOG(LOG_WARNING, "COMMA: The rotator doesn't work, rotating on the CPU");
++    rotator_restart();
++    display.cpu_rotate = true;
++    return display_rotate(framebuffer);
++  }
+   if (ret) {
+     rotator_restart();
+     return ret;

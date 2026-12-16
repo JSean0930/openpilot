@@ -32,10 +32,12 @@ function tici_init {
 # python packages that are missing or too old in the comma three's AGNOS
 function tici_pydeps {
   local reqs="$DIR/openpilot/common/hardware/comma/tici_requirements.txt"
-  local pydeps="/data/pydeps/$(sha256sum "$reqs" | cut -c1-16)"
+  # the comma three can't show the UI with the raylib from comma-deps, see the README there
+  local raylib="$DIR/openpilot/common/hardware/comma/tici_raylib/_raylib_comma.cpython-312-aarch64-linux-gnu.so"
+  local pydeps="/data/pydeps/$(cat "$reqs" "$raylib" | sha256sum | cut -c1-16)"
   if [ ! -f "$pydeps/.done" ]; then
     local tmp="/data/pydeps/tmp"
-    until rm -rf "$tmp" && mkdir -p "$tmp" && tici_pip_install "$tmp" "$reqs"; do
+    until rm -rf "$tmp" && mkdir -p "$tmp" && tici_pip_install "$tmp" "$reqs" && cp "$raylib" "$tmp/raylib_nb/"; do
       echo "installing python packages failed, check the internet connection. retrying"
       sleep 10
     done

@@ -38,6 +38,7 @@ bin/
 *.os
 *.os-*
 *.so
+!openpilot/common/hardware/comma/tici_raylib/*.so
 *.a
 st[0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z]
 *.unchunked
