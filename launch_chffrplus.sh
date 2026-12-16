@@ -37,22 +37,39 @@ function tici_pydeps {
   local pydeps="/data/pydeps/$(cat "$reqs" "$raylib" | sha256sum | cut -c1-16)"
   if [ ! -f "$pydeps/.done" ]; then
     local tmp="/data/pydeps/tmp"
-    until rm -rf "$tmp" && mkdir -p "$tmp" && tici_pip_install "$tmp" "$reqs" && cp "$raylib" "$tmp/raylib_nb/"; do
+    # sudo since earlier versions installed as root
+    until sudo rm -rf "$tmp" && mkdir -p "$tmp" && tici_pip_install "$tmp" "$reqs" && tici_pydeps_ok "$tmp" "$reqs" && cp "$raylib" "$tmp/raylib_nb/"; do
       echo "installing python packages failed, check the internet connection. retrying"
       sleep 10
     done
     touch "$tmp/.done"
     sync
-    find /data/pydeps -mindepth 1 -maxdepth 1 ! -name tmp -exec rm -rf {} +
+    find /data/pydeps -mindepth 1 -maxdepth 1 ! -name tmp -exec sudo rm -rf {} +
     mv "$tmp" "$pydeps"
   fi
   export PYTHONPATH="$PYTHONPATH:$pydeps"
 }
 
+# never mark an incomplete install as done, it wouldn't be retried
+function tici_pydeps_ok {
+  python3 - "$1" "$2" <<'EOF'
+import sys
+from importlib.metadata import distributions
+installed = {f"{d.name}=={d.version}".lower() for d in distributions(path=[sys.argv[1]])}
+with open(sys.argv[2]) as f:
+  wanted = {line.split()[0].lower() for line in f if "==" in line and not line.startswith("#")}
+missing = sorted(wanted - installed)
+if missing or not wanted:
+  sys.exit(f"missing python packages: {missing}")
+EOF
+}
+
 function tici_pip_install {
   local args=(--target "$1" --no-deps --require-hashes --only-binary :all: -r "$2")
-  if command -v uv > /dev/null; then
-    uv pip install --python "$(command -v python3)" "${args[@]}"
+  # the uv in PATH is AGNOS' wrapper, which installs as root and returns 0 even if that fails. use the real one
+  if [ -x /usr/bin/uv ]; then
+    # the default cache is in /home, which only has 50 MB free. this one is removed with the old packages
+    UV_CACHE_DIR="/data/pydeps/cache" /usr/bin/uv pip install --python "$(command -v python3)" "${args[@]}"
   else
     python3 -m pip install --no-input --disable-pip-version-check "${args[@]}"
   fi

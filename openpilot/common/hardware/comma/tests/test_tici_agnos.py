@@ -88,3 +88,26 @@ class TestTiciAgnos(OpenpilotTestCase):
     # would mix it with its own comma three boot image. without the file they stop before touching a partition
     for d in ("system", "openpilot/system"):
       assert not os.path.lexists(os.path.join(BASEDIR, d, "hardware/tici/agnos.json"))
+
+  def test_pydeps_check(self):
+    # uv can exit with 0 without installing anything, that must not count as done
+    with open(os.path.join(BASEDIR, "launch_chffrplus.sh")) as f:
+      script = f.read()
+    function = script[script.index("function tici_pydeps_ok"):]
+    function = function[:function.index("\n}\n") + 3]
+    reqs = os.path.join(COMMA_DIR, "tici_requirements.txt")
+    with open(reqs) as f:
+      packages = [line.split()[0].split("==") for line in f if "==" in line and not line.startswith("#")]
+    assert len(packages) == 11
+
+    target = tempfile.mkdtemp()
+    def check():
+      return subprocess.run(["bash", "-c", f'{function}\ntici_pydeps_ok "$1" "$2"', "bash", target, reqs], capture_output=True).returncode == 0
+
+    for name, version in packages:
+      assert not check()
+      info = os.path.join(target, f"{name.replace('-', '_')}-{version}.dist-info")
+      os.mkdir(info)
+      with open(os.path.join(info, "METADATA"), "w") as f:
+        f.write(f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n")
+    assert check()
