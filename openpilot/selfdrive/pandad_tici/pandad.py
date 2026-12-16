@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 # pandad wrapper for the comma three (tici), updates the panda first.
 # its internal panda (DOS, STM32F4) is connected over USB and not supported by panda/ anymore, so it uses panda_tici/
+import glob
 import os
 import signal
 import subprocess
 import time
+from pathlib import Path
 
 from panda_tici import Panda, PandaDFU, McuType
 from openpilot.common.basedir import BASEDIR
@@ -13,15 +15,29 @@ from openpilot.common.hardware import HARDWARE
 from openpilot.common.swaglog import cloudlog
 
 
-def wait_for(fn, timeout: float) -> list[str]:
+def wait_for(fn, timeout: float):
   t = time.monotonic()
   while not (ret := fn()) and (time.monotonic() - t) < timeout:
     time.sleep(0.1)
   return ret
 
 
+def waiting_for_udev() -> bool:
+  """Is there a panda that udev didn't make accessible yet? This takes seconds during boot, and a panda that can't be opened gets reflashed"""
+  for path in glob.glob("/sys/bus/usb/devices/*/idVendor"):
+    try:
+      if int(Path(path).read_text(), 16) in Panda.USB_VIDS:
+        bus, dev = (int(Path(path).with_name(name).read_text()) for name in ("busnum", "devnum"))
+        if not os.access(f"/dev/bus/usb/{bus:03d}/{dev:03d}", os.R_OK | os.W_OK):
+          return True
+    except (OSError, ValueError):  # unplugged while looking
+      pass
+  return False
+
+
 def get_internal_panda(timeout: float = 5) -> str | None:
   """Serial of the internal panda. External USB pandas aren't supported"""
+  wait_for(lambda: not waiting_for_udev(), 60)
   for serial in wait_for(lambda: Panda.list(usb_only=True), timeout):
     with Panda(serial, cli=False) as p:
       if p.is_internal() and p.get_mcu_type() == McuType.F4:
