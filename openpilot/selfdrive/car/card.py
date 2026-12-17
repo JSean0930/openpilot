@@ -20,6 +20,7 @@ from opendbc.car.car_helpers import get_car, interfaces
 from opendbc.car.interfaces import CarInterfaceBase, RadarInterfaceBase
 from openpilot.selfdrive.pandad import can_capnp_to_list, can_list_to_can_capnp
 from openpilot.selfdrive.car.cruise import VCruiseHelper
+from opendbc.car.toyota.values import ToyotaFlags
 
 REPLAY = "REPLAY" in os.environ
 
@@ -27,6 +28,18 @@ EventName = log.OnroadEvent.EventName
 
 # forward
 carlog.addHandler(ForwardingHandler(cloudlog))
+
+# humanlike: Corolla TSS2 (gas) rlogs below 40 km/h showed the actual accel following the sent command with a
+# 0.28 s dead time plus 0.06 s lag (~0.34 s), not opendbc's default 0.15 s. The planner and modeld take the plan's
+# accel at delay + DT_MDL, so 0.30 lines the actual accel up with the current plan (same value as 0.11.1-humanlike-B).
+# Set here instead of in opendbc so the commaai opendbc submodule stays untouched.
+TOYOTA_TSS2_GAS_LONG_DELAY = 0.30
+
+
+def apply_humanlike_car_params(CP) -> None:
+  if (CP.brand == "toyota" and CP.openpilotLongitudinalControl and
+      CP.flags & ToyotaFlags.TSS2 and not CP.flags & ToyotaFlags.HYBRID):
+    CP.longitudinalActuatorDelay = TOYOTA_TSS2_GAS_LONG_DELAY
 
 
 def obd_callback(params: Params) -> ObdCallback:
@@ -110,6 +123,7 @@ class Car:
       self.RI = RI
 
     self.CP.alternativeExperience = 0
+    apply_humanlike_car_params(self.CP)
     openpilot_enabled_toggle = self.params.get_bool("OpenpilotEnabledToggle")
     controller_available = self.CI.CC is not None and openpilot_enabled_toggle and not self.CP.dashcamOnly
     self.CP.passive = not controller_available or self.CP.dashcamOnly
