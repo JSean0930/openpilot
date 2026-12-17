@@ -22,6 +22,7 @@ BACKLIGHT_MIN = 30  # the lowest backlight the display shows properly
 # auto brightness goes below the backlight's floor by dimming the UI, down to 40% black
 BRIGHTNESS_MIN = BACKLIGHT_MIN * 0.6 if HARDWARE.get_device_type() == "mici" else BACKLIGHT_MIN
 PARAM_UPDATE_TIME = 1 / 5.0
+DP_SCREEN_OFF_TIMEOUT = 180.  # dp - Screen Off, seconds
 
 
 class UIStatus(Enum):
@@ -96,6 +97,7 @@ class UIState:
     self.always_on_dm: bool = self.params.get_bool("AlwaysOnDM")
     self.dp_ui_temp_c: bool = self.params.get_bool("dp_ui_temp_c")
     self.dp_ui_lead_stats: bool = self.params.get_bool("dp_ui_lead_stats")
+    self.dp_ui_screen_off: bool = self.params.get_bool("dp_ui_screen_off")
     self.navigation_enabled: bool = self.params.get_bool("NavigationEnabled")
     self.nav_destination_set: bool = self.params.get("NavDestination") is not None
     self.chestnut_present: bool = False
@@ -266,6 +268,7 @@ class UIState:
     self.always_on_dm = self.params.get_bool("AlwaysOnDM")
     self.dp_ui_temp_c = self.params.get_bool("dp_ui_temp_c")
     self.dp_ui_lead_stats = self.params.get_bool("dp_ui_lead_stats")
+    self.dp_ui_screen_off = self.params.get_bool("dp_ui_screen_off")
     self.personality_param = self.params.get("LongitudinalPersonality", return_default=True)
     self.navigation_enabled = self.params.get_bool("NavigationEnabled")
     self.nav_destination_set = self.params.get("NavDestination") is not None
@@ -299,6 +302,10 @@ class Device:
     self._interactive_timeout_callbacks: list[Callable] = []
     self._prev_timed_out = False
     self._awake: bool = True
+
+    # dp - Screen Off: while the car is on, turn the screen off after DP_SCREEN_OFF_TIMEOUT s with no wake event
+    self._dp_screen_off_time: float = time.monotonic() + DP_SCREEN_OFF_TIMEOUT
+    self._dp_wake_state_prev: tuple | None = None
 
     self._offroad_brightness: int = BACKLIGHT_OFFROAD
     self._last_brightness: int = 0
@@ -396,7 +403,27 @@ class Device:
         callback()
     self._prev_timed_out = interaction_timeout
 
-    self._set_awake(ui_state.ignition or not interaction_timeout or PC)
+    if ui_state.ignition and ui_state.dp_ui_screen_off and not PC:
+      self._set_awake(not self._dp_screen_off_timed_out())
+    else:
+      self._dp_screen_off_time = time.monotonic() + DP_SCREEN_OFF_TIMEOUT
+      self._dp_wake_state_prev = None
+      self._set_awake(ui_state.ignition or not interaction_timeout or PC)
+
+  def _dp_screen_off_timed_out(self) -> bool:
+    now = time.monotonic()
+    sm = ui_state.sm
+    ss = sm["selfdriveState"]
+    # ACC engage/disengage and ACC main switch. ALKA: add its on/off state here once it is ported.
+    wake_state = (ss.enabled, sm["carState"].cruiseState.available)
+    state_changed = self._dp_wake_state_prev is not None and wake_state != self._dp_wake_state_prev
+    self._dp_wake_state_prev = wake_state
+
+    touched = any(ev.left_down for ev in gui_app.mouse_events)
+    alert_shown = ui_state.started and ss.alertSize != log.SelfdriveState.AlertSize.none
+    if touched or state_changed or alert_shown:
+      self._dp_screen_off_time = now + DP_SCREEN_OFF_TIMEOUT
+    return now > self._dp_screen_off_time
 
   def _set_awake(self, on: bool):
     if on != self._awake:

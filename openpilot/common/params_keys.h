@@ -35,6 +35,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"dp_dev_go_off_road", {CLEAR_ON_MANAGER_START, BOOL, "0"}},
     {"dp_lat_lca_auto_sec", {PERSISTENT, FLOAT, "-1.0"}},
     {"dp_ui_lead_stats", {PERSISTENT, BOOL, "0"}},
+    {"dp_ui_screen_off", {PERSISTENT, BOOL, "0"}},
     {"dp_ui_temp_c", {PERSISTENT, BOOL, "0"}},
     {"DisengageOnAccelerator", {PERSISTENT, BOOL, "0"}},
     {"DongleId", {PERSISTENT, STRING}},

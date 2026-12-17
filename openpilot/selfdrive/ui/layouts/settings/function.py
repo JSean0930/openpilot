@@ -13,6 +13,10 @@ DESCRIPTIONS = {
   ),
   "dp_ui_temp_c": tr_noop("Show the device temperature in °C in the sidebar instead of GOOD / HIGH."),
   "dp_ui_lead_stats": tr_noop("Show the lead car's speed, distance and time gap (seconds) under the lead marker."),
+  "dp_ui_screen_off": tr_noop(
+    "While the car is on, turn the screen off after 3 minutes, engaged or not. " +
+    "Touching the screen, engaging or disengaging, the ACC main switch, or any alert turns it back on."
+  ),
 }
 
 LCA_AUTO_SEC_OPTIONS = (-1., 0., 1., 2., 3.)  # -1 = off, 0 = no delay
@@ -39,6 +43,7 @@ class FunctionLayout(Widget):
       for param, title in (
         ("dp_ui_temp_c", lambda: tr("Show Temperature in °C")),
         ("dp_ui_lead_stats", lambda: tr("Show Lead Car Info")),
+        ("dp_ui_screen_off", lambda: tr("Screen Off After 3 Minutes")),
       )
     }
 
