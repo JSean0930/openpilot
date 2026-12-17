@@ -13,6 +13,10 @@ DESCRIPTIONS = {
   ),
   "dp_ui_temp_c": tr_noop("Show the device temperature in °C in the sidebar instead of GOOD / HIGH."),
   "dp_ui_lead_stats": tr_noop("Show the lead car's speed, distance and time gap (seconds) under the lead marker."),
+  "dp_dev_shutdown_on_ign_off": tr_noop(
+    "Power the device off 30 seconds after the car is turned off, instead of staying on to upload and update. " +
+    "Only after a drive. To download logs or update while parked, turn this off first."
+  ),
   "dp_ui_screen_off": tr_noop(
     "While the car is on, turn the screen off after 3 minutes, engaged or not. " +
     "Touching the screen, engaging or disengaging, the ACC main switch, or any alert turns it back on."
@@ -44,6 +48,7 @@ class FunctionLayout(Widget):
         ("dp_ui_temp_c", lambda: tr("Show Temperature in °C")),
         ("dp_ui_lead_stats", lambda: tr("Show Lead Car Info")),
         ("dp_ui_screen_off", lambda: tr("Screen Off After 3 Minutes")),
+        ("dp_dev_shutdown_on_ign_off", lambda: tr("Shutdown When Car Turns Off")),
       )
     }
 

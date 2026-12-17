@@ -16,10 +16,12 @@ MAX_TIME_OFFROAD_S = 30*3600
 MIN_ON_TIME_S = 3600
 DELAY_SHUTDOWN_TIME_S = 300 # Wait at least DELAY_SHUTDOWN_TIME_S seconds after offroad_time to shutdown.
 VOLTAGE_SHUTDOWN_MIN_OFFROAD_TIME_S = 60
+DP_IGN_OFF_SHUTDOWN_DELAY_S = 30  # dp - grace after ignition off: logs close and a quick restart does not power down
 
 class PowerMonitoring:
   def __init__(self):
     self.params = Params()
+    self._dp_ign_off_ts: float | None = None
     self.last_measurement_time = None           # Used for integration delta
     self.last_save_time = 0                     # Used for saving current value in a param
     self.power_used_uWh = 0                     # Integrated power usage in uWh since going into offroad
@@ -104,10 +106,22 @@ class PowerMonitoring:
 
   # See if we need to shutdown
   def should_shutdown(self, ignition: bool, in_car: bool, offroad_timestamp: float | None, started_seen: bool):
+    now = time.monotonic()
+
+    # dp - Shutdown on Ignition Off: power down shortly after the car is turned off, after a drive this boot.
+    # Timed from ignition off (not offroad), so Driving Mode offroad with the car on never triggers it.
+    if ignition:
+      self._dp_ign_off_ts = None
+    elif self._dp_ign_off_ts is None:
+      self._dp_ign_off_ts = now
+
     if offroad_timestamp is None:
       return False
 
-    now = time.monotonic()
+    if (started_seen and not ignition and self.params.get_bool("dp_dev_shutdown_on_ign_off") and
+        now - self._dp_ign_off_ts > DP_IGN_OFF_SHUTDOWN_DELAY_S):
+      return True
+
     should_shutdown = False
     offroad_time = (now - offroad_timestamp)
     low_voltage_shutdown = (self.car_voltage_mV < (VBATT_PAUSE_CHARGING * 1e3) and

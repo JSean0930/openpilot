@@ -195,3 +195,17 @@ class TestPowerMonitoring(OpenpilotTestCase):
                                        offroad_timestamp,
                                        started_seen), \
                     f"Should shutdown after {DELAY_SHUTDOWN_TIME_S} seconds offroad time"
+
+  # dp - Shutdown on Ignition Off: 30 s after ignition off, only after a drive, never while ignition is on
+  def test_dp_shutdown_on_ign_off(self):
+    self.params.put_bool("dp_dev_shutdown_on_ign_off", True)
+    pm = PowerMonitoring()
+    set_mock_time(1000.)
+    assert not pm.should_shutdown(True, True, 900., True)  # forced offroad with the car on
+    assert not pm.should_shutdown(False, True, 900., True)  # ignition just turned off
+    set_mock_time(1020.)
+    assert not pm.should_shutdown(False, True, 900., True)
+    set_mock_time(1040.)
+    assert pm.should_shutdown(False, True, 900., True)
+    assert not PowerMonitoring().should_shutdown(False, True, 900., False)  # no drive this boot
+    self.params.put_bool("dp_dev_shutdown_on_ign_off", False)
