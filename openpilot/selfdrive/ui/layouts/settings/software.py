@@ -6,7 +6,7 @@ from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.lib.multilang import tr, trn
 from openpilot.system.ui.widgets import Widget, DialogResult
-from openpilot.system.ui.widgets.confirm_dialog import ConfirmDialog
+from openpilot.system.ui.widgets.confirm_dialog import ConfirmDialog, alert_dialog
 from openpilot.system.ui.widgets.list_view import button_item, text_item, ListItem
 from openpilot.system.ui.widgets.option_dialog import MultiOptionDialog
 from openpilot.system.ui.widgets.scroller_tici import Scroller
@@ -70,14 +70,36 @@ class SoftwareLayout(Widget):
     self._branch_btn.action_item.set_value(ui_state.params.get("UpdaterTargetBranch") or "")
     self._branch_dialog: MultiOptionDialog | None = None
 
+    # dp - Go Offroad: stop driving mode while the car is on, so updates can run
+    self._go_off_road = ui_state.params.get_bool("dp_dev_go_off_road")
+    self._go_off_road_btn = button_item(lambda: tr("Driving Mode"),
+                                        lambda: tr("GO ONROAD") if self._go_off_road else tr("GO OFFROAD"),
+                                        lambda: tr("Temporarily stop driving mode so the device can update while the car is on. " +
+                                                   "Driving mode returns when you switch back or reboot."),
+                                        callback=self._go_off_road_prompt)
+
     self._scroller = Scroller([
       self._onroad_label,
+      self._go_off_road_btn,
       self._version_item,
       self._download_btn,
       self._install_btn,
       self._branch_btn,
       button_item(lambda: tr("Uninstall"), lambda: tr("UNINSTALL"), callback=self._on_uninstall),
     ], line_separator=True, spacing=0)
+
+  def _go_off_road_prompt(self):
+    if ui_state.engaged:
+      gui_app.push_widget(alert_dialog(tr("Disengage to Switch Driving Mode")))
+      return
+
+    def toggle(result: DialogResult):
+      if not ui_state.engaged and result == DialogResult.CONFIRM:
+        self._go_off_road = not ui_state.params.get_bool("dp_dev_go_off_road")
+        ui_state.params.put_bool("dp_dev_go_off_road", self._go_off_road)
+
+    msg = tr("Go back onroad?") if self._go_off_road else tr("Go offroad? openpilot will stop until you switch back or reboot.")
+    gui_app.push_widget(ConfirmDialog(msg, tr("Confirm"), callback=toggle))
 
   def show_event(self):
     super().show_event()

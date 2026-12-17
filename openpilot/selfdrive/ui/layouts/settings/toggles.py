@@ -25,11 +25,6 @@ DESCRIPTIONS = {
     "Receive alerts to steer back into the lane when your vehicle drifts over a detected lane line " +
     "without a turn signal activated while driving over 31 mph (50 km/h)."
   ),
-  "dp_lat_lca_auto_sec": tr_noop(
-    "Change lanes automatically after the turn signal has been on for the chosen time (0s = right away), without nudging the wheel. " +
-    "Waits while the blindspot monitor sees a vehicle. Above 20 mph (32 km/h) only. " +
-    "After a lane change, flick the signal again to change once more. Applies the next time the car is turned on."
-  ),
   "AlwaysOnDM": tr_noop("Enable driver monitoring even when openpilot is not engaged."),
   'RecordFront': tr_noop("Upload data from the cabin camera and help improve the driver monitoring algorithm."),
   "IsMetric": tr_noop("Display speed in km/h instead of mph."),
@@ -98,16 +93,6 @@ class TogglesLayout(Widget):
       icon="speed_limit.png"
     )
 
-    self._lca_auto_setting = multiple_button_item(
-      lambda: tr("Auto Lane Change"),
-      lambda: tr(DESCRIPTIONS["dp_lat_lca_auto_sec"]),
-      buttons=[lambda: tr("Off"), "0s", "1s", "2s", "3s"],
-      button_width=170,
-      callback=self._set_lca_auto_sec,
-      selected_index=self._lca_auto_index(),
-      icon="warning.png",
-    )
-
     self._toggles: dict[str, ListItem] = {}
     self._initial_cruise_speed = ListItem(
       title=lambda: tr("Initial Max Speed"),
@@ -149,9 +134,6 @@ class TogglesLayout(Widget):
       if param == "DisengageOnAccelerator":
         self._toggles["LongitudinalPersonality"] = self._long_personality_setting
         self._toggles["InitialCruiseSpeedKph"] = self._initial_cruise_speed
-
-      if param == "IsLdwEnabled":
-        self._toggles["dp_lat_lca_auto_sec"] = self._lca_auto_setting
 
     self._scroller = Scroller(list(self._toggles.values()), line_separator=True, spacing=0)
 
@@ -196,16 +178,6 @@ class TogglesLayout(Widget):
 
     if self._toggle_defs[param][3]:
       self._params.put_bool("OnroadCycleRequested", True, block=True)
-
-  LCA_AUTO_SEC_OPTIONS = (-1., 0., 1., 2., 3.)  # -1 = off, 0 = no delay
-
-  def _lca_auto_index(self) -> int:
-    sec = self._params.get("dp_lat_lca_auto_sec", return_default=True)
-    sec = -1. if sec is None else sec
-    return min(range(len(self.LCA_AUTO_SEC_OPTIONS)), key=lambda i: abs(self.LCA_AUTO_SEC_OPTIONS[i] - sec))
-
-  def _set_lca_auto_sec(self, button_index: int):
-    self._params.put("dp_lat_lca_auto_sec", self.LCA_AUTO_SEC_OPTIONS[button_index], block=True)
 
   def _set_longitudinal_personality(self, button_index: int):
     self._params.put("LongitudinalPersonality", button_index, block=True)
