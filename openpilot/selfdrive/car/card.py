@@ -20,7 +20,7 @@ from opendbc.car.car_helpers import get_car, interfaces
 from opendbc.car.interfaces import CarInterfaceBase, RadarInterfaceBase
 from openpilot.selfdrive.pandad import can_capnp_to_list, can_list_to_can_capnp
 from openpilot.selfdrive.car.cruise import VCruiseHelper
-from opendbc.car.toyota.values import ToyotaFlags
+from openpilot.selfdrive.car import humanlike_toyota
 
 REPLAY = "REPLAY" in os.environ
 
@@ -37,8 +37,7 @@ TOYOTA_TSS2_GAS_LONG_DELAY = 0.30
 
 
 def apply_humanlike_car_params(CP) -> None:
-  if (CP.brand == "toyota" and CP.openpilotLongitudinalControl and
-      CP.flags & ToyotaFlags.TSS2 and not CP.flags & ToyotaFlags.HYBRID):
+  if humanlike_toyota.is_humanlike_toyota(CP):
     CP.longitudinalActuatorDelay = TOYOTA_TSS2_GAS_LONG_DELAY
 
 
@@ -127,6 +126,8 @@ class Car:
     openpilot_enabled_toggle = self.params.get_bool("OpenpilotEnabledToggle")
     controller_available = self.CI.CC is not None and openpilot_enabled_toggle and not self.CP.dashcamOnly
     self.CP.passive = not controller_available or self.CP.dashcamOnly
+    if controller_available and humanlike_toyota.install(self.CI):
+      cloudlog.warning("humanlike Toyota longitudinal fixes installed")
     if self.CP.passive:
       safety_config = structs.CarParams.SafetyConfig()
       safety_config.safetyModel = structs.CarParams.SafetyModel.noOutput
