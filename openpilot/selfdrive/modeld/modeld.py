@@ -349,7 +349,7 @@ def main(demo=False):
   long_delay = CP.longitudinalActuatorDelay + LONG_SMOOTH_SECONDS
   prev_action = log.ModelDataV2.Action()
 
-  DH = DesireHelper()
+  DH = DesireHelper(dp_lat_lca_auto_sec=params.get("dp_lat_lca_auto_sec", return_default=True))
 
   while True:
     # Keep receiving frames until we are at least 1 frame ahead of previous extra frame

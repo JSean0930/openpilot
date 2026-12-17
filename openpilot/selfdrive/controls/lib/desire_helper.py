@@ -10,7 +10,7 @@ LANE_CHANGE_TIME_MAX = 10.
 LANE_CHANGE_START_TIME = 0.5
 
 class DesireHelper:
-  def __init__(self):
+  def __init__(self, dp_lat_lca_auto_sec=-1.):
     self.lane_change_state = LaneChangeState.off
     self.lane_change_direction = LaneChangeDirection.none
     self.lane_change_timer = 0.0
@@ -18,6 +18,12 @@ class DesireHelper:
     self.prev_steering_pressed = False
     self.steering_pressed = False
     self.desire = log.Desire.none
+    # dp - Auto Lane Change: after the blinker has been on for dp_lat_lca_auto_sec with no blindspot
+    # vehicle, act as if the driver nudged the wheel. Negative = off, 0 = no delay. Only armed by a fresh blinker activation, so with
+    # the blinker still on after a completed change, a further change needs a nudge or a blinker re-arm.
+    self.dp_lat_lca_auto_sec = float(dp_lat_lca_auto_sec)
+    self.dp_lat_lca_auto_timer = 0.0
+    self.dp_lat_lca_auto_armed = False
 
   @staticmethod
   def get_lane_change_direction(CS):
@@ -36,15 +42,19 @@ class DesireHelper:
       self.lane_change_state = LaneChangeState.off
       self.lane_change_direction = LaneChangeDirection.none
       self.lane_change_timer = 0.0
+      self.dp_lat_lca_auto_armed = False
     else:
       if self.lane_change_state == LaneChangeState.off and one_blinker and not self.prev_one_blinker and not below_lane_change_speed:
         self.lane_change_state = LaneChangeState.preLaneChange
         self.lane_change_timer = 0.0
         # Initialize lane change direction to prevent UI alert flicker
         self.lane_change_direction = self.get_lane_change_direction(carstate)
+        self.dp_lat_lca_auto_armed = self.dp_lat_lca_auto_sec >= 0.
+        self.dp_lat_lca_auto_timer = 0.0
 
       elif self.lane_change_state == LaneChangeState.preLaneChange:
         # Update lane change direction
+        prev_direction = self.lane_change_direction
         self.lane_change_direction = self.get_lane_change_direction(carstate)
 
         torque_applied = self.steering_pressed and \
@@ -54,6 +64,15 @@ class DesireHelper:
         blindspot_detected = ((carstate.leftBlindspot and self.lane_change_direction == LaneChangeDirection.left) or
                               (carstate.rightBlindspot and self.lane_change_direction == LaneChangeDirection.right))
 
+        # dp - Auto Lane Change: restart the wait while a vehicle is in the blindspot or the blinker flips side
+        if self.dp_lat_lca_auto_armed:
+          if blindspot_detected or self.lane_change_direction != prev_direction:
+            self.dp_lat_lca_auto_timer = 0.0
+          else:
+            self.dp_lat_lca_auto_timer += DT_MDL
+            if self.dp_lat_lca_auto_timer >= self.dp_lat_lca_auto_sec:
+              torque_applied = True
+
         if not one_blinker or below_lane_change_speed:
           self.lane_change_state = LaneChangeState.off
           self.lane_change_direction = LaneChangeDirection.none
@@ -61,6 +80,7 @@ class DesireHelper:
         elif torque_applied and not blindspot_detected:
           self.lane_change_state = LaneChangeState.laneChangeStarting
           self.lane_change_timer = 0.0
+          self.dp_lat_lca_auto_armed = False
 
       elif self.lane_change_state == LaneChangeState.laneChangeStarting:
         self.lane_change_timer += DT_MDL
