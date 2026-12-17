@@ -4,7 +4,9 @@ import raylib_nb as rl
 from dataclasses import dataclass, field
 from openpilot.selfdrive.locationd.calibrationd import HEIGHT_INIT
 from openpilot.selfdrive.ui.ui_state import ui_state
+from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.polygon import draw_polygon, Gradient
+from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets import Widget
 
 CLIP_MARGIN = 500
@@ -30,6 +32,12 @@ class LeadVehicle:
   glow: list[tuple[float, float]] = field(default_factory=list)
   chevron: list[tuple[float, float]] = field(default_factory=list)
   fill_alpha: int = 0
+  # dp - lead stats
+  x: float = 0.0
+  y: float = 0.0
+  sz: float = 0.0
+  d_rel: float = 0.0
+  v_rel: float = 0.0
 
 
 class ModelRenderer(Widget):
@@ -235,7 +243,7 @@ class ModelRenderer(Widget):
     glow = [(x + (sz * 1.35) + g_xo, y + sz + g_yo), (x, y - g_yo), (x - (sz * 1.35) - g_xo, y + sz + g_yo)]
     chevron = [(x + (sz * 1.25), y + sz), (x, y), (x - (sz * 1.25), y + sz)]
 
-    return LeadVehicle(glow=glow, chevron=chevron, fill_alpha=int(fill_alpha))
+    return LeadVehicle(glow=glow, chevron=chevron, fill_alpha=int(fill_alpha), x=x, y=y, sz=sz, d_rel=d_rel, v_rel=v_rel)
 
   def _draw_lane_lines(self):
     """Draw lane lines and road edges"""
@@ -274,6 +282,28 @@ class ModelRenderer(Widget):
 
       rl.draw_triangle_fan(lead.glow, len(lead.glow), rl.Color(218, 202, 37, 255))
       rl.draw_triangle_fan(lead.chevron, len(lead.chevron), rl.Color(201, 34, 49, lead.fill_alpha))
+
+      if ui_state.dp_ui_lead_stats:
+        self._dp_draw_lead_stats(lead)
+
+  def _dp_draw_lead_stats(self, lead: LeadVehicle):
+    # dp - lead stats under the chevron: lead speed | distance, then time gap
+    v_ego = ui_state.sm['carState'].vEgo
+    v_lead = max(lead.v_rel + v_ego, 0.)
+    if ui_state.is_metric:
+      text = f"{v_lead * 3.6:.0f} km/h | {lead.d_rel:.1f} m"
+    else:
+      text = f"{v_lead * 2.237:.0f} mph | {lead.d_rel * 3.28084:.0f} ft"
+    y = lead.y + lead.sz + 10
+    self._dp_draw_centered_text(text, 40, lead.x, y)
+    if v_ego > 1.0:
+      self._dp_draw_centered_text(f"{lead.d_rel / v_ego:.1f} s", 60, lead.x, y + 45)
+
+  @staticmethod
+  def _dp_draw_centered_text(text: str, size: int, x: float, y: float):
+    font = gui_app.font(FontWeight.SEMI_BOLD)
+    width = measure_text_cached(font, text, size).x
+    rl.draw_text_ex(font, text, rl.Vector2(x - width / 2, y), size, 0, rl.WHITE)
 
   @staticmethod
   def _get_path_length_idx(pos_x_array: np.ndarray, path_distance: float) -> int:

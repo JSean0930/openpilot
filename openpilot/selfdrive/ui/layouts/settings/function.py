@@ -2,7 +2,7 @@
 from openpilot.common.params import Params
 from openpilot.system.ui.lib.multilang import tr, tr_noop
 from openpilot.system.ui.widgets import Widget
-from openpilot.system.ui.widgets.list_view import multiple_button_item
+from openpilot.system.ui.widgets.list_view import multiple_button_item, toggle_item
 from openpilot.system.ui.widgets.scroller_tici import Scroller
 
 DESCRIPTIONS = {
@@ -11,6 +11,8 @@ DESCRIPTIONS = {
     "Waits while the blindspot monitor sees a vehicle. Above 20 mph (32 km/h) only. " +
     "After a lane change, flick the signal again to change once more. Applies the next time the car is turned on."
   ),
+  "dp_ui_temp_c": tr_noop("Show the device temperature in °C in the sidebar instead of GOOD / HIGH."),
+  "dp_ui_lead_stats": tr_noop("Show the lead car's speed, distance and time gap (seconds) under the lead marker."),
 }
 
 LCA_AUTO_SEC_OPTIONS = (-1., 0., 1., 2., 3.)  # -1 = off, 0 = no delay
@@ -31,14 +33,26 @@ class FunctionLayout(Widget):
       icon="warning.png",
     )
 
+    self._toggles = {
+      param: toggle_item(title, lambda p=param: tr(DESCRIPTIONS[p]), self._params.get_bool(param),
+                         callback=lambda state, p=param: self._params.put_bool(p, state, block=True))
+      for param, title in (
+        ("dp_ui_temp_c", lambda: tr("Show Temperature in °C")),
+        ("dp_ui_lead_stats", lambda: tr("Show Lead Car Info")),
+      )
+    }
+
     self._scroller = Scroller([
       self._lca_auto_setting,
+      *self._toggles.values(),
     ], line_separator=True, spacing=0)
 
   def show_event(self):
     super().show_event()
     self._scroller.show_event()
     self._lca_auto_setting.action_item.set_selected_button(self._lca_auto_index())
+    for param, toggle in self._toggles.items():
+      toggle.action_item.set_state(self._params.get_bool(param))
 
   def _render(self, rect):
     self._scroller.render(rect)
