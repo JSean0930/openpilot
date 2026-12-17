@@ -8,7 +8,9 @@ Each fix has its own switch so it can be checked against logs separately.
 """
 import numpy as np
 
+from opendbc.car import DT_CTRL, rate_limit, structs
 from opendbc.car.common.pid import PIDController
+from opendbc.car.toyota.carcontroller import ACCEL_WINDDOWN_LIMIT, ACCEL_WINDUP_LIMIT
 from opendbc.car.toyota.values import ToyotaFlags
 
 # 5-20 km/h: the PCM delivers 1.20-1.33x the requested positive accel (B rlogs 6f-76, actual 0.4 s later / request:
@@ -24,6 +26,15 @@ POS_ACCEL_COMP_V = [1.0, 0.77, 0.82, 0.84, 0.93, 1.0]
 # start hesitation, positive during PCM lag = lurch once moving). Also drop the integral left from the stop approach
 # so it cannot delay the next start. (B c84eb3d)
 STANDSTILL_INTEGRAL_RESET = True
+
+# While physically stopped, releasing the standstill brake hold (negative part of the request only) produces no
+# vehicle jerk, so unwind it faster: -2.0 (stopAccel) -> 0 takes ~0.2 s instead of ~0.5 s. The positive (gas) side
+# keeps the normal jerk limit. (B dcfe49b)
+STANDSTILL_FAST_RELEASE = True
+ACCEL_STANDSTILL_UNWIND_LIMIT = 10.0 * DT_CTRL * 3  # m/s^2 / frame
+
+
+LongCtrlState = structs.CarControl.Actuators.LongControlState
 
 
 def is_humanlike_toyota(CP) -> bool:
@@ -55,6 +66,18 @@ class HumanlikeLongPID(PIDController):
                           freeze_integrator=freeze_integrator)
 
 
+def standstill_release_prev_accel(prev_accel: float, requested_accel: float) -> float:
+  """prev_accel to hand the stock rate limit so it lands on the fast standstill brake release.
+
+  The stock code does pcm = rate_limit(req, prev, WINDDOWN, WINDUP). B's version took
+  max(that, min(rate_limit(req, prev, WINDDOWN, ACCEL_STANDSTILL_UNWIND_LIMIT), 0)). Returning target - WINDUP makes
+  the stock upper bound equal that target, and the target is never above req, so the stock line produces it exactly."""
+  normal = rate_limit(requested_accel, prev_accel, ACCEL_WINDDOWN_LIMIT, ACCEL_WINDUP_LIMIT)
+  fast = min(rate_limit(requested_accel, prev_accel, ACCEL_WINDDOWN_LIMIT, ACCEL_STANDSTILL_UNWIND_LIMIT), 0.)
+  target = max(normal, fast)
+  return target - ACCEL_WINDUP_LIMIT
+
+
 def install(CI) -> bool:
   """Hook the humanlike fixes into a Toyota CarInterface. Returns True when installed."""
   CC = CI.CC
@@ -65,7 +88,15 @@ def install(CI) -> bool:
   orig_update = CC.update
 
   def update(CC_msg, CS, now_nanos):
-    CC.long_pid.standstill = bool(CS.out.standstill)
+    standstill = bool(CS.out.standstill)
+    CC.long_pid.standstill = standstill
+
+    if STANDSTILL_FAST_RELEASE and CC.frame % 3 == 0 and CC_msg.longActive and standstill:
+      requested_accel = CC_msg.actuators.accel
+      stopping = CC_msg.actuators.longControlState == LongCtrlState.stopping
+      if not stopping and CC.prev_accel < 0. and requested_accel > CC.prev_accel:
+        CC.prev_accel = standstill_release_prev_accel(CC.prev_accel, requested_accel)
+
     return orig_update(CC_msg, CS, now_nanos)
 
   CC.update = update
