@@ -19,6 +19,12 @@ POS_ACCEL_COMP = True
 POS_ACCEL_COMP_BP = [4. / 3.6, 7. / 3.6, 12.5 / 3.6, 17.5 / 3.6, 25. / 3.6, 30. / 3.6]
 POS_ACCEL_COMP_V = [1.0, 0.77, 0.82, 0.84, 0.93, 1.0]
 
+# While physically stopped the brakes hold the car, so aEgo cannot follow a negative (brake unwinding) or a
+# not-yet-effective positive request: any integral built there is pure windup (negative while unwinding the brakes =
+# start hesitation, positive during PCM lag = lurch once moving). Also drop the integral left from the stop approach
+# so it cannot delay the next start. (B c84eb3d)
+STANDSTILL_INTEGRAL_RESET = True
+
 
 def is_humanlike_toyota(CP) -> bool:
   return bool(CP.brand == "toyota" and CP.openpilotLongitudinalControl and
@@ -40,6 +46,9 @@ class HumanlikeLongPID(PIDController):
     return pid
 
   def update(self, error, error_rate=0.0, speed=0.0, override=False, feedforward=0., freeze_integrator=False):
+    if STANDSTILL_INTEGRAL_RESET and self.standstill:
+      self.i = 0.0
+      freeze_integrator = True
     if POS_ACCEL_COMP and feedforward > 0.:
       feedforward *= pos_accel_comp(speed)
     return super().update(error, error_rate=error_rate, speed=speed, override=override, feedforward=feedforward,
