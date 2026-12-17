@@ -381,6 +381,10 @@ def hardware_thread(end_event, hw_queue) -> None:
       # to make a different decision in your software
       startup_conditions["registered_device"] = params.get("DongleId") != UNREGISTERED_DONGLE_ID
 
+    # dp - Go Offroad: user-requested offroad (e.g. to update while sitting in the car).
+    # Cleared on manager start, so a reboot always returns to normal.
+    onroad_conditions["not_forced_offroad"] = not params.get_bool("dp_dev_go_off_road")
+
     # Handle offroad/onroad transition
     should_start = all(onroad_conditions.values())
     if started_ts is None:

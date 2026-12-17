@@ -24,6 +24,8 @@ DESCRIPTIONS = {
   'cabin_camera': tr_noop("Preview the cabin camera to ensure that driver monitoring has good visibility. (vehicle must be off)"),
   'reset_calibration': tr_noop("openpilot requires the device to be mounted within 4° left or right and within 5° up or 9° down."),
   'review_guide': tr_noop("Review the rules, features, and limitations of openpilot"),
+  'go_off_road': tr_noop("Temporarily stop driving mode so the device can update while the car is on. " +
+                         "Driving mode returns when you switch back or reboot."),
 }
 
 
@@ -53,6 +55,11 @@ class DeviceLayout(Widget):
     self._power_off_btn = dual_button_item(lambda: tr("Reboot"), lambda: tr("Power Off"),
                                            left_callback=self._reboot_prompt, right_callback=self._power_off_prompt)
 
+    self._go_off_road = self._params.get_bool("dp_dev_go_off_road")
+    self._go_off_road_btn = button_item(lambda: tr("Driving Mode"),
+                                        lambda: tr("GO ONROAD") if self._go_off_road else tr("GO OFFROAD"),
+                                        lambda: tr(DESCRIPTIONS['go_off_road']), callback=self._go_off_road_prompt)
+
     items = [
       text_item(lambda: tr("Dongle ID"), self._params.get("DongleId") or (lambda: tr("N/A"))),
       text_item(lambda: tr("Serial"), self._params.get("HardwareSerial") or (lambda: tr("N/A"))),
@@ -64,6 +71,7 @@ class DeviceLayout(Widget):
                   self._on_review_training_guide, enabled=ui_state.is_offroad),
       button_item(lambda: tr("Regulatory"), lambda: tr("VIEW"), callback=self._on_regulatory, enabled=ui_state.is_offroad),
       button_item(lambda: tr("Change Language"), lambda: tr("CHANGE"), callback=self._show_language_dialog),
+      self._go_off_road_btn,
       self._power_off_btn,
     ]
     return items
@@ -170,6 +178,19 @@ class DeviceLayout(Widget):
 
     dialog = ConfirmDialog(tr("Are you sure you want to reboot?"), tr("Reboot"), callback=perform_reboot)
     gui_app.push_widget(dialog)
+
+  def _go_off_road_prompt(self):
+    if ui_state.engaged:
+      gui_app.push_widget(alert_dialog(tr("Disengage to Switch Driving Mode")))
+      return
+
+    def toggle(result: DialogResult):
+      if not ui_state.engaged and result == DialogResult.CONFIRM:
+        self._go_off_road = not self._params.get_bool("dp_dev_go_off_road")
+        self._params.put_bool("dp_dev_go_off_road", self._go_off_road)
+
+    msg = tr("Go back onroad?") if self._go_off_road else tr("Go offroad? openpilot will stop until you switch back or reboot.")
+    gui_app.push_widget(ConfirmDialog(msg, tr("Confirm"), callback=toggle))
 
   def _power_off_prompt(self):
     if ui_state.engaged:
