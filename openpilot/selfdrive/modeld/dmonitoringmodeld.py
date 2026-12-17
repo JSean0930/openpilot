@@ -21,6 +21,31 @@ from openpilot.selfdrive.modeld.parse_model_outputs import sigmoid, safe_exp
 SEND_RAW_PRED = os.getenv('SEND_RAW_PRED')
 MODEL_PKL_PATH = MODELS_DIR / 'dmonitoring_model_tinygrad.pkl'
 
+# humanlike (B 51f0edc): KGSL GPU priority, 0 is highest. Every 4 levels share a ringbuffer and only a higher ringbuffer
+# can preempt. tinygrad creates every context at 8, so the driving model (modeld) and this model share a ringbuffer and
+# the driving model waits whenever this one is running. Put this one at 12 so the driving model can preempt it.
+# B measured the driving model at median 27.7 -> 22.8 ms, P90 31.1 -> 23.9 ms. Driver monitoring itself is unchanged.
+DMONITORING_GPU_PRIORITY = 12
+
+
+def lower_gpu_priority(priority: int = DMONITORING_GPU_PRIORITY) -> bool:
+  """Make tinygrad's QCOM (KGSL) contexts in this process use `priority`. Must run before the first QCOM tensor."""
+  try:
+    from tinygrad.runtime.autogen import kgsl
+  except Exception:
+    return False
+  create = kgsl.IOCTL_KGSL_DRAWCTXT_CREATE
+  if getattr(create, 'humanlike_priority', None) is not None:
+    return True
+  prio_bits = (priority << kgsl.KGSL_CONTEXT_PRIORITY_SHIFT) & kgsl.KGSL_CONTEXT_PRIORITY_MASK
+
+  def create_with_priority(fd, *args, flags=0, **kwargs):
+    return create(fd, *args, flags=(flags & ~kgsl.KGSL_CONTEXT_PRIORITY_MASK) | prio_bits, **kwargs)
+
+  create_with_priority.humanlike_priority = priority  # type: ignore[attr-defined]
+  kgsl.IOCTL_KGSL_DRAWCTXT_CREATE = create_with_priority
+  return True
+
 
 class ModelState:
   inputs: dict[str, np.ndarray]
@@ -110,6 +135,7 @@ def get_driverstate_packet(model_output, frame_id: int, location_ts: int, exec_t
 
 def main():
   config_realtime_process(7, 5)
+  lower_gpu_priority()
 
   cloudlog.warning("connecting to cabin stream")
   vipc_client = VisionIpcClient("camerad", VisionStreamType.VISION_STREAM_CABIN, True)
