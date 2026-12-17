@@ -25,6 +25,22 @@ V_EGO_STATIONARY = 4.   # no stationary object flag below this speed
 
 RADAR_TO_CAMERA = 1.52  # RADAR is ~ 1.5m ahead from center of mesh frame
 
+# humanlike (B 3a4a777, 9db3b71): low-speed adaptive lead acceleration estimate.
+# The fixed-gain KF estimates the lead's acceleration ~0.45 s late on average. Normally keep the original gain (low
+# noise); once the radar speed departs from the estimate (smoothed residual above a threshold) blend towards a
+# 12x beta high gain. B radard replay (223 segments), lead braking starting above 4 km/h: missed 32/75 -> 2/75;
+# standstill jitter 0.57 -> 0.51; false alarms while steady 1.5% -> 1.0%. Only below ~15 m/s; above that the
+# original KF is used unchanged.
+LEAD_KF_ADAPT_V_EGO_BP = [10.0, 15.0]   # m/s
+LEAD_KF_ADAPT_V = [1.0, 0.0]
+LEAD_KF_ADAPT_GAIN_SCALE = 12.0         # beta of the high gain, as a multiple of the original (alpha from the alpha-beta optimum)
+LEAD_KF_ADAPT_RESID_TH = 0.10           # m/s, gain starts rising when the smoothed residual passes this, full at 2x
+LEAD_KF_ADAPT_RESID_TAU = 0.30          # s, residual smoothing (0.15 made standstill jitter worse than stock)
+# A stopped lead's acceleration is radar noise (its speed jumps by up to +-0.45 m/s): zero it. B 49.5 min standstill
+# replay: false accel > 0.3 from 201 to 1.
+LEAD_KF_STOPPED_V = 0.3                 # m/s, estimated speed
+LEAD_KF_STOPPED_V_RAW = 0.5             # m/s, raw radar speed
+
 
 class KalmanParams:
   def __init__(self, dt: float):
@@ -46,6 +62,9 @@ class KalmanParams:
           0.27162685, 0.27023228, 0.26888809, 0.26758976, 0.26633338, 0.26511557,
           0.26393339, 0.26278425]
     self.K = [[np.interp(dt, dts, K0)], [np.interp(dt, dts, K1)]]
+    self.dt = dt
+    beta_hi = self.K[1][0] * dt * LEAD_KF_ADAPT_GAIN_SCALE
+    self.K_hi = [(math.sqrt(beta_hi * beta_hi + 8.0 * beta_hi) - beta_hi) / 2.0, beta_hi / dt]
 
 
 class Track:
@@ -57,8 +76,11 @@ class Track:
     self.K_C = kalman_params.C
     self.K_K = kalman_params.K
     self.kf = KF1D([[v_lead], [0.0]], self.K_A, self.K_C, self.K_K)
+    self.kf_dt = kalman_params.dt
+    self.kf_K_hi = kalman_params.K_hi
+    self.kf_resid = 0.0
 
-  def update(self, d_rel: float, y_rel: float, v_rel: float, v_lead: float):
+  def update(self, d_rel: float, y_rel: float, v_rel: float, v_lead: float, v_ego: float = 100.):
     # relative values, copy
     self.dRel = d_rel   # LONG_DIST
     self.yRel = y_rel   # -LAT_DIST
@@ -66,11 +88,27 @@ class Track:
     self.vLead = v_lead
 
     # computed velocity and accelerations
+    gate = 0.0
     if self.cnt > 0:
-      self.kf.update(self.vLead)
+      x0, x1 = self.kf.x0_0, self.kf.x1_0
+      resid = self.vLead - x0  # same residual as KF1D.update, so w == 0 gives exactly the stock result
+      self.kf_resid += DT_MDL / (LEAD_KF_ADAPT_RESID_TAU + DT_MDL) * (abs(resid) - self.kf_resid)
+      gate = float(np.interp(v_ego, LEAD_KF_ADAPT_V_EGO_BP, LEAD_KF_ADAPT_V))
+      w = gate * min(max((self.kf_resid - LEAD_KF_ADAPT_RESID_TH) / LEAD_KF_ADAPT_RESID_TH, 0.0), 1.0)
+      if w > 0.0:
+        k0 = self.K_K[0][0] + w * (self.kf_K_hi[0] - self.K_K[0][0])
+        k1 = self.K_K[1][0] + w * (self.kf_K_hi[1] - self.K_K[1][0])
+        self.kf.set_x([[x0 + self.kf_dt * x1 + k0 * resid], [x1 + k1 * resid]])
+      else:
+        self.kf.update(self.vLead)
 
     self.vLeadK = float(self.kf.x[SPEED][0])
     self.aLeadK = float(self.kf.x[ACCEL][0])
+    if gate > 0.0 and self.vLeadK < LEAD_KF_STOPPED_V and self.vLead < LEAD_KF_STOPPED_V_RAW:
+      # clear the KF's own accel too, otherwise negative noise rebounds into a fake acceleration
+      # (B 12/12 12:46: released the brake and crept forward because of it)
+      self.kf.set_x([[max(self.vLeadK, 0.0)], [0.0]])
+      self.aLeadK = 0.0
 
     # Learn if constant acceleration
     if abs(self.aLeadK) < 0.5:
@@ -216,7 +254,7 @@ class RadarD:
       # create the track if it doesn't exist or it's a new track
       if ids not in self.tracks:
         self.tracks[ids] = Track(ids, v_lead, self.kalman_params)
-      self.tracks[ids].update(rpt[0], rpt[1], rpt[2], v_lead)
+      self.tracks[ids].update(rpt[0], rpt[1], rpt[2], v_lead, self.v_ego)
 
     # *** publish radarState ***
     self.radar_state_valid = sm.all_checks()
