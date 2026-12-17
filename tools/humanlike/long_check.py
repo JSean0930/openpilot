@@ -76,7 +76,7 @@ def read_segment(args):
           r = m.radarState
           last_radar_md = r.mdMonoTime
           ld = r.leadOne
-          rs.append((t, ld.status, ld.radar, ld.dRel, ld.vRel, ld.vLead, ld.vLeadK, ld.aLeadK))
+          rs.append((t, _g(ld, "present", None) if _g(ld, "present", None) is not None else ld.status, ld.radar, ld.dRel, ld.vRel, ld.vLead, ld.vLeadK, ld.aLeadK))
         elif w == "modelV2":
           v = m.modelV2
           md.append((t, v.modelExecutionTime * 1e3, _g(v, "gpuExecutionTime") * 1e3))
