@@ -18,7 +18,7 @@ DESCRIPTIONS = {
     "Only after a drive. To download logs or update while parked, turn this off first."
   ),
   "dp_ui_screen_off": tr_noop(
-    "While the car is on, turn the screen off after 3 minutes, engaged or not. " +
+    "While the car is on, turn the screen off after 90 seconds, engaged or not. " +
     "Touching the screen, engaging or disengaging, the ACC main switch, or any alert turns it back on."
   ),
 }
@@ -47,7 +47,7 @@ class FunctionLayout(Widget):
       for param, title in (
         ("dp_ui_temp_c", lambda: tr("Show Temperature in °C")),
         ("dp_ui_lead_stats", lambda: tr("Show Lead Car Info")),
-        ("dp_ui_screen_off", lambda: tr("Screen Off After 3 Minutes")),
+        ("dp_ui_screen_off", lambda: tr("Screen Off After 90 Seconds")),
         ("dp_dev_shutdown_on_ign_off", lambda: tr("Shutdown When Car Turns Off")),
       )
     }

@@ -22,7 +22,7 @@ BACKLIGHT_MIN = 30  # the lowest backlight the display shows properly
 # auto brightness goes below the backlight's floor by dimming the UI, down to 40% black
 BRIGHTNESS_MIN = BACKLIGHT_MIN * 0.6 if HARDWARE.get_device_type() == "mici" else BACKLIGHT_MIN
 PARAM_UPDATE_TIME = 1 / 5.0
-DP_SCREEN_OFF_TIMEOUT = 180.  # dp - Screen Off, seconds
+DP_SCREEN_OFF_TIMEOUT = 90.  # dp - Screen Off, seconds
 
 
 class UIStatus(Enum):
