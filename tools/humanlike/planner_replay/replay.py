@@ -5,7 +5,7 @@ columns: t, vEgo, standstill, output_a_target, should_stop, mpc_source, a_mpc, l
 import sys, types, numpy as np, zstandard
 R = sys.argv[1]; OUT = sys.argv[2]
 import os
-sys.path[:0] = [R, os.path.join(R, 'opendbc_repo'), os.path.dirname(os.path.abspath(__file__))]
+sys.path[:0] = [R, os.path.realpath(os.path.join(R, 'opendbc_repo')), os.path.dirname(os.path.abspath(__file__))]
 import stubs  # noqa
 import capnp
 from openpilot.cereal import log
