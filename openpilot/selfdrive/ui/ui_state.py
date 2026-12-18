@@ -414,7 +414,7 @@ class Device:
     now = time.monotonic()
     sm = ui_state.sm
     ss = sm["selfdriveState"]
-    # ACC engage/disengage and ACC main switch. ALKA: add its on/off state here once it is ported.
+    # ACC engage/disengage and the ACC main switch, which is also the ALKA on/off switch
     wake_state = (ss.enabled, sm["carState"].cruiseState.available)
     state_changed = self._dp_wake_state_prev is not None and wake_state != self._dp_wake_state_prev
     self._dp_wake_state_prev = wake_state

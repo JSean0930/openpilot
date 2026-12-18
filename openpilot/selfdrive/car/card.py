@@ -21,6 +21,7 @@ from opendbc.car.interfaces import CarInterfaceBase, RadarInterfaceBase
 from openpilot.selfdrive.pandad import can_capnp_to_list, can_list_to_can_capnp
 from openpilot.selfdrive.car.cruise import VCruiseHelper
 from openpilot.selfdrive.car import humanlike_toyota
+from openpilot.selfdrive.controls.lib.alka import ALT_EXP_ALKA, alka_supported
 
 REPLAY = "REPLAY" in os.environ
 
@@ -123,6 +124,9 @@ class Car:
 
     self.CP.alternativeExperience = 0
     apply_humanlike_car_params(self.CP)
+    # dp - ALKA: the panda reads this bit too, so it is set once here and fixed for the drive
+    if self.params.get_bool("dp_lat_alka") and alka_supported(self.CP):
+      self.CP.alternativeExperience |= ALT_EXP_ALKA
     openpilot_enabled_toggle = self.params.get_bool("OpenpilotEnabledToggle")
     controller_available = self.CI.CC is not None and openpilot_enabled_toggle and not self.CP.dashcamOnly
     self.CP.passive = not controller_available or self.CP.dashcamOnly

@@ -33,6 +33,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"DisablePowerDown", {PERSISTENT, BOOL}},
     {"DisableUpdates", {PERSISTENT, BOOL}},
     {"dp_dev_go_off_road", {CLEAR_ON_MANAGER_START, BOOL, "0"}},
+    {"dp_lat_alka", {PERSISTENT, BOOL, "0"}},
     {"dp_lat_lca_auto_sec", {PERSISTENT, FLOAT, "-1.0"}},
     {"dp_ui_lead_stats", {PERSISTENT, BOOL, "0"}},
     {"dp_ui_screen_off", {PERSISTENT, BOOL, "0"}},
