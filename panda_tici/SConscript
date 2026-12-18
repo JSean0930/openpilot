@@ -17,6 +17,22 @@ if _can_h_hash != EXPECTED_CAN_H_HASH:
     "Check panda_tici against the new CANPacket_t, then update EXPECTED_CAN_H_HASH in panda_tici/SConscript."
   )
 
+# --- dp - ALKA safety overrides ---
+# panda_tici/dp_safety holds patched copies of these opendbc safety headers (see dp_safety/generate.py) and is
+# searched before opendbc. Fail the build if an original changes, so the copies are regenerated and reviewed.
+DP_SAFETY_PINS = {
+  "opendbc/safety/lateral.h": 0x93DCB4AF,
+  "opendbc/safety/modes/toyota.h": 0x73F9DCA0,
+}
+for _name, _pin in DP_SAFETY_PINS.items():
+  with open(os.path.join(opendbc.INCLUDE_PATH, _name), "rb") as _f:
+    _hash = int.from_bytes(hashlib.sha256(_f.read().replace(b'\r', b'')).digest()[:4], 'little')
+  if _hash != _pin:
+    raise Exception(
+      f"{_name} changed (hash 0x{_hash:08X} != pinned 0x{_pin:08X}).\n"
+      "Run python3 panda_tici/dp_safety/generate.py, review the overrides, then update DP_SAFETY_PINS in panda_tici/SConscript."
+    )
+
 PREFIX = "arm-none-eabi-"
 BUILDER = "DEV"
 
@@ -104,6 +120,7 @@ def build_project(project_name, project, extra_flags):
     '..',
     panda_root,
     f"{panda_root}/board/",
+    f"{panda_root}/dp_safety/",  # dp - ALKA: overrides, ahead of opendbc
     opendbc.INCLUDE_PATH,
   ]
 
