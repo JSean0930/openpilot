@@ -53,7 +53,8 @@ T_IDXS = np.array(T_IDXS_LST)
 FCW_IDXS = T_IDXS < 5.0
 T_DIFFS = np.diff(T_IDXS, prepend=[0.])
 COMFORT_BRAKE = 2.5
-STOP_DISTANCE = 6.0
+# humanlike: stop 4.0 m behind the lead (stock 6.0, B 3.5; user's choice 2026-12-18)
+STOP_DISTANCE = 4.0
 MIN_X_LEAD_FACTOR = 0.5
 
 # model/radar fusion
@@ -80,6 +81,28 @@ def get_T_FOLLOW(personality=log.LongitudinalPersonality.standard):
     return 1.25
   else:
     raise NotImplementedError("Longitudinal personality not supported")
+
+# humanlike: speed-dependent following time (s), shape from B 46e64a1 but never below 1.0 s (user's choice
+# 2026-12-18: B's 0.70-1.00 s felt too close on 1.0). Steady gap = T * v + STOP_DISTANCE; standard: 30 km/h 12.5 m,
+# 50 km/h 19.7 m, 70 km/h 28.9 m, 100 km/h 40.1 m. 1.0 stock was 1.45 s + 6 m for relaxed/standard, 1.25 s aggressive.
+# In 1.0 logs (12/17) the MPC, not the model, set the gap in steady following (model chosen 16-23%), so this is
+# the knob for following distance; the model's own accel still caps it through min().
+T_FOLLOW_V_EGO_BP = [0.0, 8.33, 13.89, 19.44, 27.78]  # m/s = 0, 30, 50, 70, 100 km/h
+T_FOLLOW_RELAXED = [1.25, 1.27, 1.38, 1.53, 1.55]
+T_FOLLOW_STANDARD = [1.00, 1.02, 1.13, 1.28, 1.30]
+T_FOLLOW_AGGRESSIVE = [1.00, 1.00, 1.05, 1.20, 1.22]
+T_FOLLOW_MAX_RATE = 0.1  # s/s, so a personality or speed change never makes the desired gap jump
+
+
+def get_T_FOLLOW_humanlike(personality, v_ego):
+  if personality == log.LongitudinalPersonality.relaxed:
+    t = T_FOLLOW_RELAXED
+  elif personality == log.LongitudinalPersonality.aggressive:
+    t = T_FOLLOW_AGGRESSIVE
+  else:
+    t = T_FOLLOW_STANDARD
+  return float(np.interp(v_ego, T_FOLLOW_V_EGO_BP, t))
+
 
 def get_stopped_equivalence_factor(v_lead, brake=COMFORT_BRAKE):
   return (v_lead**2) / (2 * brake)
@@ -217,6 +240,7 @@ def gen_long_ocp():
 class LongitudinalMpc:
   def __init__(self, dt=DT_MDL):
     self.dt = dt
+    self.t_follow = None  # rate-limited humanlike T_FOLLOW, kept across solver resets
     self.solver = AcadosOcpSolverCython(MODEL_NAME, ACADOS_SOLVER_TYPE, N)
     self.reset()
     self.source = LongitudinalPlanSource.cruise
@@ -331,7 +355,13 @@ class LongitudinalMpc:
     return radar_xv
 
   def update(self, modelV2, radarstate, personality=log.LongitudinalPersonality.standard):
-    t_follow = get_T_FOLLOW(personality)
+    t_follow_target = get_T_FOLLOW_humanlike(personality, self.x0[1])
+    if self.t_follow is None:
+      self.t_follow = t_follow_target
+    else:
+      step = T_FOLLOW_MAX_RATE * self.dt
+      self.t_follow = float(np.clip(t_follow_target, self.t_follow - step, self.t_follow + step))
+    t_follow = self.t_follow
 
     lead_xv_0 = self.process_lead(modelV2.leadsV3[0] if modelV2 is not None else None, radarstate.leadOne)
     lead_xv_1 = self.process_lead(modelV2.leadsV3[1] if modelV2 is not None else None, radarstate.leadTwo)
