@@ -11,7 +11,7 @@ from openpilot.selfdrive.controls.lib.accel_boost import AccelBoost
 from openpilot.selfdrive.controls.lib.curve_speed import CurveSpeed
 from openpilot.selfdrive.controls.lib.launch_follow import LaunchFollow, MODEL_GO_X, model_plan_distance
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
-from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import LongitudinalMpc, LongitudinalPlanSource
+from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import STOP_DISTANCE, LongitudinalMpc, LongitudinalPlanSource
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import T_IDXS as T_IDXS_MPC
 from openpilot.selfdrive.controls.lib.drive_helpers import CONTROL_N, get_accel_from_plan, should_stop
 from openpilot.selfdrive.car.cruise import V_CRUISE_MAX, V_CRUISE_UNSET
@@ -30,6 +30,19 @@ def get_cruise_accel(v_cruise, v_ego, a_cruise_prev, a_target_prev, dt, a_min=A_
   target_accel = float(np.clip(target_accel, min(a_cruise_prev, a_target_prev) - j_cruise * dt, a_cruise_prev + j_cruise * dt))
 
   return target_accel
+
+
+# humanlike: creeping into the stop. should_stop() needs v_ego < 0.3 m/s, but the gas car creeps at ~0.3 m/s with a
+# small negative request, so on 12/19 it rolled on at 0.3 m/s for ~1 s inside the stop distance (2.9 -> 2.4 m) before
+# stopping. Stop as soon as we are slow, close to a stopped radar lead and the plan is not asking to go.
+EARLY_STOP_V_EGO = 0.8     # m/s
+EARLY_STOP_MARGIN = 0.3    # m beyond STOP_DISTANCE
+EARLY_STOP_V_LEAD = 0.3    # m/s
+
+
+def early_stop(v_ego, lead, a_target) -> bool:
+  return bool(v_ego < EARLY_STOP_V_EGO and a_target < 0.1 and lead.present and lead.radar and
+              lead.vLead < EARLY_STOP_V_LEAD and lead.dRel < STOP_DISTANCE + EARLY_STOP_MARGIN)
 
 
 class LongitudinalPlanner:
@@ -122,6 +135,7 @@ class LongitudinalPlanner:
 
     output_a_target, self.mpc.source, _ = min(candidates, key=lambda c: c[0])
     self.output_should_stop = any(should_stop for _, _, should_stop in candidates)
+    self.output_should_stop = self.output_should_stop or early_stop(v_ego, sm['radarState'].leadOne, output_a_target)
 
     # humanlike: launch follow, give a real launch once the radar lead pulls away (see launch_follow.py)
     if not reset_state:
