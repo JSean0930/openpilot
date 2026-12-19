@@ -2,7 +2,7 @@
 """開環重播：用同一份 1.0 rlog 的輸入，分別跑原版與移植版橫向控制器，比較輸出扭力。
 需在含移植 commit 的 1.0 原始碼根目錄執行（原版控制器從 --stock-torque 檔載入）。
 python lat_replay.py --stock-torque stock_latcontrol_torque.py <rlog...>"""
-import argparse, glob, importlib.util, math, os, sys
+import argparse, re, glob, importlib.util, math, os, sys
 from types import SimpleNamespace as NS
 import numpy as np
 from openpilot.tools.lib.logreader import LogReader
@@ -16,11 +16,16 @@ LAT_SMOOTH_SECONDS = 0.0  # 同 1.0 modeld.py（避免載入 tinygrad）
 LC = ('laneChangeStarting', 'laneChangeFinishing')
 
 
+def _seg_key(p):
+  m = re.search(r'(.*)--(\d+)/[^/]*$', p)
+  return (m.group(1), int(m.group(2))) if m else (p, 0)
+
+
 def expand(ps):
   out = []
   for p in ps:
-    out += sorted(glob.glob(os.path.join(p, '**', 'rlog*'), recursive=True)) if os.path.isdir(p) else sorted(glob.glob(p))
-  return out
+    out += sorted(glob.glob(os.path.join(p, '**', 'rlog*'), recursive=True), key=_seg_key) if os.path.isdir(p) else sorted(glob.glob(p), key=_seg_key)
+  return [x for x in out if not os.path.basename(x).startswith('._')]
 
 
 def main():

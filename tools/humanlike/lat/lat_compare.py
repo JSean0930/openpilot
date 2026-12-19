@@ -2,7 +2,7 @@
 """橫向前後比較：python lat_compare.py --before <rlog...> --after <rlog...>
 在 openpilot 1.0 原始碼根目錄執行（需要 openpilot.tools.lib.logreader）。
 rlog 可給檔案、資料夾（遞迴找 rlog*）或萬用字元。只統計 latActive、Toyota torque 控制。"""
-import argparse, glob, os, sys
+import argparse, re, glob, os, sys
 import numpy as np
 
 try:
@@ -14,14 +14,19 @@ BANDS = [(0, 30), (30, 50), (50, 70), (70, 80), (80, 200)]
 LC_ACTIVE = ('laneChangeStarting', 'laneChangeFinishing')
 
 
+def _seg_key(p):
+  m = re.search(r'(.*)--(\d+)/[^/]*$', p)
+  return (m.group(1), int(m.group(2))) if m else (p, 0)
+
+
 def expand(paths):
   out = []
   for p in paths:
     if os.path.isdir(p):
-      out += sorted(glob.glob(os.path.join(p, '**', 'rlog*'), recursive=True))
+      out += sorted(glob.glob(os.path.join(p, '**', 'rlog*'), recursive=True), key=_seg_key)
     else:
-      out += sorted(glob.glob(p)) or [p]
-  return out
+      out += sorted(glob.glob(p), key=_seg_key) or [p]
+  return [x for x in out if not os.path.basename(x).startswith('._')]
 
 
 def load(files):
