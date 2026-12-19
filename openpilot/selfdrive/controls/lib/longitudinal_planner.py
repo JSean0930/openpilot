@@ -46,6 +46,34 @@ def early_stop(v_ego, lead, a_target) -> bool:
               lead.vLead < EARLY_STOP_V_LEAD and lead.dRel < STOP_DISTANCE + EARLY_STOP_MARGIN)
 
 
+# humanlike: soft stop. Behind a stopped radar lead a driver picks the stop point and brakes evenly, easing off as the
+# car stops. The 1.0 plan kept -0.9..-1.0 into the stop (12/19: a -1.3..-1.4 m/s^2 jolt at standstill). Below
+# SOFT_STOP_V, if there is room, cap the braking at what reaches STOP_DISTANCE + SOFT_STOP_BUFFER at a constant decel
+# (x margin, with the actuator delay taken off the room), never below SOFT_STOP_MIN. Only ever eases, and not when the
+# room is short. Closed-loop sim of 13 logged stops: closest 3.5 m (as before), the 12/19 2.4/2.8/3.0 m stops end at
+# 4.8/4.9/5.9 m.
+SOFT_STOP_V = 2.5          # m/s
+SOFT_STOP_V_LEAD = 0.3     # m/s
+SOFT_STOP_DELAY = 0.4      # s, actuator delay
+SOFT_STOP_MARGIN = 1.3
+SOFT_STOP_BUFFER = 0.5     # m, aim a little past STOP_DISTANCE: the car still rolls after the plan says stop
+SOFT_STOP_MIN = 0.3        # m/s^2
+SOFT_STOP_MAX_NEED = 1.0   # m/s^2, tighter than this and the plan keeps its braking
+SOFT_STOP_MIN_ROOM = 0.3   # m
+
+
+def soft_stop(a_target, v_ego, lead):
+  if not (lead.present and lead.radar) or v_ego > SOFT_STOP_V or lead.vLead > SOFT_STOP_V_LEAD or a_target >= 0.:
+    return a_target
+  room = lead.dRel - STOP_DISTANCE - SOFT_STOP_BUFFER - v_ego * SOFT_STOP_DELAY
+  if room < SOFT_STOP_MIN_ROOM:
+    return a_target
+  need = v_ego ** 2 / (2. * room)
+  if need > SOFT_STOP_MAX_NEED:
+    return a_target
+  return max(a_target, -max(SOFT_STOP_MARGIN * need, SOFT_STOP_MIN))
+
+
 class LongitudinalPlanner:
   def __init__(self, CP, init_v=0.0, init_a=0.0, dt=DT_MDL):
     self.CP = CP
@@ -144,8 +172,9 @@ class LongitudinalPlanner:
       model_hold = output_should_stop_e2e and model_plan_distance(sm['modelV2']) < MODEL_GO_X
       output_a_target, self.output_should_stop = self.launch_follow.update(
         v_ego, sm['radarState'].leadOne, output_a_target, self.output_should_stop, mpc_go, model_hold)
-      # humanlike: below 40 km/h follow a decelerating radar lead early (early_brake.py)
+      # humanlike: below 40 km/h follow a decelerating radar lead early (early_brake.py), stop softly behind a stopped one
       output_a_target = early_brake(output_a_target, v_ego, sm['radarState'].leadOne)
+      output_a_target = soft_stop(output_a_target, v_ego, sm['radarState'].leadOne)
     self.output_a_target = np.clip(output_a_target, ACCEL_MIN, ACCEL_MAX)
 
     self.v_desired_filter.x = self.v_desired_filter.x + self.dt * (self.output_a_target + a_prev) / 2.0
