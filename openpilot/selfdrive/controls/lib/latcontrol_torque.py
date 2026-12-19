@@ -37,7 +37,8 @@ VERSION = 1
 #    On near-straight roads only, soften the P term (and the friction input) for *small* errors.
 #    The integrator still sees the full error (no steady-state offset) and the feedforward is untouched,
 #    so curve entry (driven by FF + jerk lookahead) is not delayed. Set STRAIGHT_SHAPING_ENABLED = False to disable.
-STRAIGHT_SHAPING_ENABLED = True
+# 2026-12-19: 1.0 實車 12/18、12/19 兩天，直線誤差 +31~50%、扭力換向 +15~24%，看不到預期的修正減少 → 先關閉
+STRAIGHT_SHAPING_ENABLED = False
 STRAIGHT_MIN_SPEED_BP = [12., 16.]       # m/s: no shaping below 12 m/s (KP_INTERP region), full above 16 m/s
 STRAIGHT_LAT_ACCEL_BP = [0.3, 0.6]       # |desired lat accel| m/s^2: full shaping below 0.3, none above 0.6
 STRAIGHT_LAT_JERK_BP = [0.3, 0.8]        # |desired lat jerk| m/s^3: fades out as soon as a curve is being requested
