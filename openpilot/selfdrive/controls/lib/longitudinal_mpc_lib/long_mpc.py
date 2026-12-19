@@ -94,6 +94,14 @@ T_FOLLOW_AGGRESSIVE = [1.00, 1.00, 1.05, 1.20, 1.22]
 T_FOLLOW_MAX_RATE = 0.1  # s/s, so a personality or speed change never makes the desired gap jump
 
 
+# humanlike: the distance cost is divided by (v_ego + 10), so near standstill a metre of gap error costs almost
+# nothing and the MPC only really holds the gap at the danger slack (LEAD_DANGER_FACTOR * desired = 3.0 m at 4.0 m).
+# 12/19 logs: stop-and-go stops ended at 2.4-3.0 m; closed-loop sim of 13 stops put the final gap at ~0.6-0.75x
+# STOP_DISTANCE. Raising the factor below 6 m/s (21.6 km/h) moves that slack out to the stop distance.
+LEAD_DANGER_FACTOR_V_EGO_BP = [0.0, 3.0, 6.0]
+LEAD_DANGER_FACTOR_LOW_V = [1.2, 1.05, LEAD_DANGER_FACTOR]
+
+
 def get_T_FOLLOW_humanlike(personality, v_ego):
   if personality == log.LongitudinalPersonality.relaxed:
     t = T_FOLLOW_RELAXED
@@ -385,7 +393,7 @@ class LongitudinalMpc:
     self.params[:,2] = np.min(x_obstacles, axis=1)
     self.params[:,3] = np.copy(self.a_prev)
     self.params[:,4] = t_follow
-    self.params[:,5] = LEAD_DANGER_FACTOR
+    self.params[:,5] = np.interp(self.x0[1], LEAD_DANGER_FACTOR_V_EGO_BP, LEAD_DANGER_FACTOR_LOW_V)
 
     self.run()
     if (np.any(lead_xv_0[FCW_IDXS,0] - self.x_sol[FCW_IDXS,0] < CRASH_DISTANCE) and
