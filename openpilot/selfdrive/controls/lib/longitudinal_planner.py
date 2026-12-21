@@ -9,7 +9,6 @@ from openpilot.common.realtime import DT_MDL
 from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.selfdrive.controls.lib.accel_boost import AccelBoost
 from openpilot.selfdrive.controls.lib.curve_speed import CurveSpeed
-from openpilot.selfdrive.controls.lib.early_brake import early_brake
 from openpilot.selfdrive.controls.lib.launch_follow import LaunchFollow, MODEL_GO_X, model_plan_distance
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import STOP_DISTANCE, LongitudinalMpc, LongitudinalPlanSource
@@ -148,7 +147,7 @@ class LongitudinalPlanner:
     # No change cost when user is controlling the speed, or when standstill
     prev_accel_constraint = not (reset_state or sm['carState'].standstill)
 
-    self.mpc.set_weights(prev_accel_constraint, personality=personality, lead=sm['radarState'].leadOne)
+    self.mpc.set_weights(prev_accel_constraint, personality=personality)
     if self.CP.openpilotLongitudinalControl:
       self.mpc.set_cur_state(self.v_desired_filter.x, self.output_a_target)
       self.mpc.update(sm['modelV2'], sm['radarState'], personality=personality)
@@ -196,8 +195,7 @@ class LongitudinalPlanner:
       model_hold = output_should_stop_e2e and model_plan_distance(sm['modelV2']) < MODEL_GO_X
       output_a_target, self.output_should_stop = self.launch_follow.update(
         v_ego, sm['radarState'].leadOne, output_a_target, self.output_should_stop, mpc_go, model_hold)
-      # humanlike: below 40 km/h follow a decelerating radar lead early (early_brake.py), stop softly behind a stopped one
-      output_a_target = early_brake(output_a_target, v_ego, sm['radarState'].leadOne)
+      # humanlike: stop softly behind a stopped radar lead
       output_a_target = soft_stop(output_a_target, v_ego, sm['radarState'].leadOne)
     self.output_a_target = np.clip(output_a_target, ACCEL_MIN, ACCEL_MAX)
 
