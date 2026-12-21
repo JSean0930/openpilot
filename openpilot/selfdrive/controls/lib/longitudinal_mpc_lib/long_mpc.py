@@ -83,15 +83,18 @@ def get_T_FOLLOW(personality=log.LongitudinalPersonality.standard):
   else:
     raise NotImplementedError("Longitudinal personality not supported")
 
-# humanlike: speed-dependent following time (s), shape from B 46e64a1 but never below 1.0 s (user's choice
-# 2026-12-18: B's 0.70-1.00 s felt too close on 1.0). Steady gap = T * v + STOP_DISTANCE; standard: 30 km/h 12.5 m,
-# 50 km/h 19.7 m, 70 km/h 28.9 m, 100 km/h 40.1 m. 1.0 stock was 1.45 s + 6 m for relaxed/standard, 1.25 s aggressive.
-# In 1.0 logs (12/17) the MPC, not the model, set the gap in steady following (model chosen 16-23%), so this is
-# the knob for following distance; the model's own accel still caps it through min().
-T_FOLLOW_V_EGO_BP = [0.0, 8.33, 13.89, 19.44, 27.78]  # m/s = 0, 30, 50, 70, 100 km/h
-T_FOLLOW_RELAXED = [1.25, 1.27, 1.38, 1.53, 1.55]
-T_FOLLOW_STANDARD = [1.00, 1.02, 1.13, 1.28, 1.30]
-T_FOLLOW_AGGRESSIVE = [1.00, 1.00, 1.05, 1.20, 1.22]
+# humanlike: speed-dependent following time. The steady gap is T * v + STOP_DISTANCE, so the real time gap is
+# T + STOP_DISTANCE / v: with T 1.02-1.28 s the car followed at 1.4-1.5 s at 30-70 km/h on 12/21, while the user's own
+# driving the same morning was ~0.8 s. The user's floor is 1.0 s (2026-12-18), so the tables below are the real time
+# gap at 30/50/70/100 km/h and T is that minus STOP_DISTANCE / v (standard: 1.15/1.05/1.05/1.15 s -> 30 km/h 9.6 m,
+# 50 km/h 14.6 m, 70 km/h 20.4 m, 100 km/h 31.9 m). Below 30 km/h T goes back up to T_FOLLOW_STANDSTILL at 0, so
+# stop-and-go approaches keep their stop gaps (closed-loop sim of 13 stops: closest 3.3 m, was 3.5 m; 3.2 m when T
+# was held at the 30 km/h value).
+T_FOLLOW_V_EGO_BP = [8.33, 13.89, 19.44, 27.78]  # m/s = 30, 50, 70, 100 km/h
+TIME_GAP_RELAXED = [1.45, 1.35, 1.35, 1.45]
+TIME_GAP_STANDARD = [1.15, 1.05, 1.05, 1.15]
+TIME_GAP_AGGRESSIVE = [1.10, 1.00, 1.00, 1.10]
+T_FOLLOW_STANDSTILL = 1.0
 T_FOLLOW_MAX_RATE = 0.1  # s/s, so a personality or speed change never makes the desired gap jump
 
 
@@ -105,12 +108,15 @@ LEAD_DANGER_FACTOR_LOW_V = [1.2, 1.05, LEAD_DANGER_FACTOR]
 
 def get_T_FOLLOW_humanlike(personality, v_ego):
   if personality == log.LongitudinalPersonality.relaxed:
-    t = T_FOLLOW_RELAXED
+    gap = TIME_GAP_RELAXED
   elif personality == log.LongitudinalPersonality.aggressive:
-    t = T_FOLLOW_AGGRESSIVE
+    gap = TIME_GAP_AGGRESSIVE
   else:
-    t = T_FOLLOW_STANDARD
-  return float(np.interp(v_ego, T_FOLLOW_V_EGO_BP, t))
+    gap = TIME_GAP_STANDARD
+  v_low = T_FOLLOW_V_EGO_BP[0]
+  if v_ego < v_low:
+    return float(np.interp(v_ego, [0., v_low], [T_FOLLOW_STANDSTILL, gap[0] - STOP_DISTANCE / v_low]))
+  return float(np.interp(v_ego, T_FOLLOW_V_EGO_BP, gap)) - STOP_DISTANCE / v_ego
 
 
 def get_stopped_equivalence_factor(v_lead, brake=COMFORT_BRAKE):
