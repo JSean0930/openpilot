@@ -74,6 +74,29 @@ def soft_stop(a_target, v_ego, lead):
   return max(a_target, -max(SOFT_STOP_MARGIN * need, SOFT_STOP_MIN))
 
 
+# humanlike: radar follow (12/21). In 1.0 the output is min(MPC, cruise, model), and the model keeps its own ~1.4-1.5 s
+# gap: on 12/21 it was chosen in 27-40% of steady following at 30-70 km/h, so a shorter MPC gap (long_mpc.py) alone
+# would still hold the car back. Behind a moving radar lead that is not braking or closing fast, while the model only
+# asks for mild braking (> FOLLOW_E2E_MIN) and is below the MPC, raise it towards the MPC by at most
+# FOLLOW_E2E_RAISE. Stronger model braking (cut-ins, things the radar has not picked up) and curves are left alone.
+FOLLOW_MIN_V = 4.0          # m/s
+FOLLOW_MIN_V_LEAD = 3.0     # m/s, a stopping lead is left to the MPC, early brake and soft stop
+FOLLOW_MAX_D = 60.0         # m
+FOLLOW_A_LEAD_BP = [-0.6, -0.3]   # m/s^2, lead decel: full effect above -0.3, none below -0.6
+FOLLOW_V_REL_BP = [-1.5, -0.5]    # m/s, closing speed: full effect above -0.5, none below -1.5
+FOLLOW_E2E_MIN = -0.5       # m/s^2
+FOLLOW_E2E_RAISE = 0.5      # m/s^2
+
+
+def radar_follow_e2e(a_e2e, a_mpc, v_ego, lead, curve_offset):
+  if curve_offset < 0. or a_e2e >= a_mpc or a_e2e < FOLLOW_E2E_MIN:
+    return a_e2e
+  if not (lead.present and lead.radar) or v_ego < FOLLOW_MIN_V or lead.vLead < FOLLOW_MIN_V_LEAD or lead.dRel > FOLLOW_MAX_D:
+    return a_e2e
+  w = float(np.interp(lead.aLeadK, FOLLOW_A_LEAD_BP, [0., 1.]) * np.interp(lead.vRel, FOLLOW_V_REL_BP, [0., 1.]))
+  return a_e2e + w * min(a_mpc - a_e2e, FOLLOW_E2E_RAISE)
+
+
 class LongitudinalPlanner:
   def __init__(self, CP, init_v=0.0, init_a=0.0, dt=DT_MDL):
     self.CP = CP
@@ -157,6 +180,7 @@ class LongitudinalPlanner:
     cruise_should_stop = should_stop(v_ego, self.a_cruise)
 
     output_a_target_e2e = self.accel_boost.update(sm, output_a_target_e2e, curve_offset)
+    output_a_target_e2e = radar_follow_e2e(output_a_target_e2e, output_a_target_mpc, v_ego, sm['radarState'].leadOne, curve_offset)
 
     candidates = [(output_a_target_mpc, self.mpc.source, output_should_stop_mpc),
                   (self.a_cruise, LongitudinalPlanSource.cruise, cruise_should_stop),
