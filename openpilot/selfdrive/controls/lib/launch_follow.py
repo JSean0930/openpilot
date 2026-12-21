@@ -19,8 +19,13 @@ when ego catches the lead's speed, the lead brakes softly, ego > 11 km/h, or aft
 """
 import numpy as np
 
-TRIGGER_V_LEAD = 0.35     # m/s
-TRIGGER_D_GROW = 0.1      # m, gap grown since stopping
+TRIGGER_V_LEAD = 0.25     # m/s (12/21: 0.35 -> 0.25, the user moves ~0.6 s sooner after the lead than OP did)
+TRIGGER_D_GROW = 0.05     # m, gap grown since stopping
+# humanlike (12/21): the car takes ~1.0 s to move with a 1.3 m/s^2 request and ~1.2 s with 0.8, so open with a
+# firm first request while the lead is clearly leaving, like a driver going from brake to gas.
+KICK_A = 0.9              # m/s^2
+KICK_T = 0.8              # s
+KICK_D_GROW = 0.2         # m, gap grown since stopping
 MPC_AGREE_ACCEL = 0.02    # m/s^2
 MODEL_GO_X = 0.5          # m the model's plan must move in MODEL_GO_T
 MODEL_GO_T = 3.0          # s
@@ -103,6 +108,8 @@ class LaunchFollow:
         self.releasing = True
       else:
         a_raw = K_A * max(lead.aLeadK, 0.0) + K_V * max(lead.vLead - v_ego, 0.0)
+        if self.t_active < KICK_T and self.d_stop is not None and lead.dRel > self.d_stop + KICK_D_GROW:
+          a_raw = max(a_raw, KICK_A)
         self._step(float(np.clip(a_raw, 0.0, A_MAX)))
         return max(a_target, self.a_cmd), False
 
