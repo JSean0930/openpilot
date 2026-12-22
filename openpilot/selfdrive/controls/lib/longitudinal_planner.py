@@ -9,6 +9,7 @@ from openpilot.common.realtime import DT_MDL
 from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.selfdrive.controls.lib.accel_boost import AccelBoost
 from openpilot.selfdrive.controls.lib.curve_speed import CurveSpeed
+from openpilot.selfdrive.controls.lib.jam_launch import JamLaunch
 from openpilot.selfdrive.controls.lib.launch_follow import LaunchFollow, MODEL_GO_X, model_plan_distance
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import STOP_DISTANCE, LongitudinalMpc, LongitudinalPlanSource
@@ -105,6 +106,7 @@ class LongitudinalPlanner:
     self.accel_boost = AccelBoost()
     self.curve_speed = CurveSpeed(dt)
     self.launch_follow = LaunchFollow(dt)
+    self.jam_launch = JamLaunch(dt)
 
     self.v_desired_filter = FirstOrderFilter(init_v, 2.0, self.dt)
     self.a_cruise = init_a
@@ -140,6 +142,7 @@ class LongitudinalPlanner:
       self.accel_boost.reset()
       self.curve_speed.reset()
       self.launch_follow.reset()
+      self.jam_launch.reset()
 
     # Prevent divergence, smooth in current v_ego
     self.v_desired_filter.x = max(0.0, self.v_desired_filter.update(v_ego))
@@ -195,6 +198,9 @@ class LongitudinalPlanner:
       model_hold = output_should_stop_e2e and model_plan_distance(sm['modelV2']) < MODEL_GO_X
       output_a_target, self.output_should_stop = self.launch_follow.update(
         v_ego, sm['radarState'].leadOne, output_a_target, self.output_should_stop, mpc_go, model_hold)
+      # humanlike: in stop-and-go pull away with the lead instead of closing the gap (jam_launch.py)
+      output_a_target = self.jam_launch.update(output_a_target, v_ego, sm['radarState'].leadOne, self.mpc.t_follow or 1.0, STOP_DISTANCE,
+                                               launching=self.launch_follow.active)
       # humanlike: stop softly behind a stopped radar lead
       output_a_target = soft_stop(output_a_target, v_ego, sm['radarState'].leadOne)
     self.output_a_target = np.clip(output_a_target, ACCEL_MIN, ACCEL_MAX)
