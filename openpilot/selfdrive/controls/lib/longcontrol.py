@@ -9,6 +9,20 @@ CONTROL_N_T_IDX = ModelConstants.T_IDXS[:CONTROL_N]
 
 LongCtrlState = car.CarControl.Actuators.LongControlState
 
+# humanlike: stop finish (12/23). Stock ramps the brake at 1 m/s^3 towards stopAccel from the moment should_stop is
+# set until the car is held, so the brake is still building as the wheels stop: on 12/21-12/22 the request went
+# -0.25 -> -0.9 in the last 0.7 s and the device IMU saw -0.75 then a +0.38 rebound (a 1.1 m/s^2 nod, 26 stops),
+# against -0.53 / +0.16 (0.7) when the driver stopped by hand. Across those stops the nod follows the request at the
+# stop (corr 0.85). While still rolling, ramp only to a light STOP_ROLL_ACCEL (firmer when faster), then, once standing
+# still for STOP_HOLD_DELAY (Toyota wheel speeds read 0 below ~0.2 m/s), go to stopAccel quickly: a firmer brake no
+# longer pitches a car that is standing still, and the hold is back at stock strength within ~0.75 s.
+STOP_ROLL_V_BP = [0.3, 0.8]        # m/s
+STOP_ROLL_ACCEL = [-0.5, -1.0]     # m/s^2
+STOP_ROLL_JERK = 1.0               # m/s^3, stock ramp
+STOP_HOLD_DELAY = 0.25             # s
+STOP_HOLD_JERK = 3.0               # m/s^3
+STOP_STANDSTILL_V = 0.05           # m/s
+
 
 def long_control_state_trans(active, long_control_state, should_stop, brake_pressed, cruise_standstill):
   starting_condition = (not should_stop and
@@ -42,6 +56,7 @@ class LongControl:
     self.pid = PIDController(0.0, (CP.longitudinalTuning.kiBP, CP.longitudinalTuning.kiV),
                              rate=1 / DT_CTRL)
     self.last_output_accel = 0.0
+    self.standstill_t = 0.0
 
   def reset(self):
     self.pid.reset()
@@ -59,13 +74,18 @@ class LongControl:
 
     elif self.long_control_state == LongCtrlState.stopping:
       output_accel = self.last_output_accel
-      if output_accel > self.CP.stopAccel:
-        output_accel = min(output_accel, 0.0)
-        # TODO: can we just go straight to stopAccel?
-        output_accel -= 1.0 * DT_CTRL  # m/s^2/s while trying to stop
+      standing = CS.standstill or CS.vEgo < STOP_STANDSTILL_V
+      self.standstill_t = self.standstill_t + DT_CTRL if standing else 0.0
+      if self.standstill_t >= STOP_HOLD_DELAY:
+        floor, jerk = self.CP.stopAccel, STOP_HOLD_JERK
+      else:
+        floor, jerk = float(np.interp(CS.vEgo, STOP_ROLL_V_BP, STOP_ROLL_ACCEL)), STOP_ROLL_JERK
+      if output_accel > floor:
+        output_accel = max(min(output_accel, 0.0) - jerk * DT_CTRL, floor)
       self.reset()
 
     else:  # LongCtrlState.pid
+      self.standstill_t = 0.0
       error = a_target - CS.aEgo
       output_accel = self.pid.update(error, speed=CS.vEgo,
                                      feedforward=a_target)
