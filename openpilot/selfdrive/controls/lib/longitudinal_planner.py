@@ -98,6 +98,18 @@ def radar_follow_e2e(a_e2e, a_mpc, v_ego, lead, curve_offset):
   return a_e2e + w * min(a_mpc - a_e2e, FOLLOW_E2E_RAISE)
 
 
+# humanlike: gentle highway accel (12/25). Above 85 km/h the driver wants very smooth speed-ups, also when closing on a
+# lead or resuming the set speed after the lead leaves: the model plus AccelBoost (standard adds +0.15 and 10%) asked
+# for up to +0.7, the car closed in fast, then braked, and round again. Cap the positive target at HIGHWAY_A_MAX above
+# 85 km/h, fading in from 75 km/h so the cap never steps. Braking is untouched.
+HIGHWAY_CAP_V_BP = [75. * CV.KPH_TO_MS, 80. * CV.KPH_TO_MS, 85. * CV.KPH_TO_MS]
+HIGHWAY_CAP_A = [2.0, 0.6, 0.2]   # m/s^2
+
+
+def highway_accel_cap(a_target, v_ego):
+  return min(a_target, float(np.interp(v_ego, HIGHWAY_CAP_V_BP, HIGHWAY_CAP_A))) if a_target > 0. else a_target
+
+
 class LongitudinalPlanner:
   def __init__(self, CP, init_v=0.0, init_a=0.0, dt=DT_MDL):
     self.CP = CP
@@ -210,6 +222,8 @@ class LongitudinalPlanner:
       leads_v3 = sm['modelV2'].leadsV3
       output_a_target = self.lead_brake.update(output_a_target, v_ego, sm['radarState'].leadOne, leads_v3[0] if len(leads_v3) else None,
                                                self.mpc.t_follow or 1.0, STOP_DISTANCE)
+      # humanlike: smooth speed-ups above 85 km/h
+      output_a_target = highway_accel_cap(output_a_target, v_ego)
     self.output_a_target = np.clip(output_a_target, ACCEL_MIN, ACCEL_MAX)
 
     self.v_desired_filter.x = self.v_desired_filter.x + self.dt * (self.output_a_target + a_prev) / 2.0
