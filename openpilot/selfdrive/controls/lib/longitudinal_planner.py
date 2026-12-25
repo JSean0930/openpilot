@@ -10,6 +10,7 @@ from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.selfdrive.controls.lib.accel_boost import AccelBoost
 from openpilot.selfdrive.controls.lib.curve_speed import CurveSpeed
 from openpilot.selfdrive.controls.lib.jam_launch import JamLaunch
+from openpilot.selfdrive.controls.lib.lead_brake import LeadBrake
 from openpilot.selfdrive.controls.lib.launch_follow import LaunchFollow, MODEL_GO_X, model_plan_distance
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import STOP_DISTANCE, LongitudinalMpc, LongitudinalPlanSource
@@ -107,6 +108,7 @@ class LongitudinalPlanner:
     self.curve_speed = CurveSpeed(dt)
     self.launch_follow = LaunchFollow(dt)
     self.jam_launch = JamLaunch(dt)
+    self.lead_brake = LeadBrake(dt)
 
     self.v_desired_filter = FirstOrderFilter(init_v, 2.0, self.dt)
     self.a_cruise = init_a
@@ -143,6 +145,7 @@ class LongitudinalPlanner:
       self.curve_speed.reset()
       self.launch_follow.reset()
       self.jam_launch.reset()
+      self.lead_brake.reset()
 
     # Prevent divergence, smooth in current v_ego
     self.v_desired_filter.x = max(0.0, self.v_desired_filter.update(v_ego))
@@ -203,6 +206,10 @@ class LongitudinalPlanner:
                                                launching=self.launch_follow.active)
       # humanlike: stop softly behind a stopped radar lead
       output_a_target = soft_stop(output_a_target, v_ego, sm['radarState'].leadOne)
+      # humanlike: brake early when radar and model agree the lead brakes hard (lead_brake.py)
+      leads_v3 = sm['modelV2'].leadsV3
+      output_a_target = self.lead_brake.update(output_a_target, v_ego, sm['radarState'].leadOne, leads_v3[0] if len(leads_v3) else None,
+                                               self.mpc.t_follow or 1.0, STOP_DISTANCE)
     self.output_a_target = np.clip(output_a_target, ACCEL_MIN, ACCEL_MAX)
 
     self.v_desired_filter.x = self.v_desired_filter.x + self.dt * (self.output_a_target + a_prev) / 2.0
