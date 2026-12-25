@@ -4,7 +4,7 @@ from openpilot.selfdrive.controls.lib.longitudinal_planner import highway_accel_
 
 class TestHighwayCap:
   def test_capped_above_85(self):
-    assert highway_accel_cap(0.7, 90 * CV.KPH_TO_MS) == 0.2
+    assert highway_accel_cap(0.7, 90 * CV.KPH_TO_MS) == 0.3
     assert highway_accel_cap(0.1, 90 * CV.KPH_TO_MS) == 0.1
 
   def test_braking_untouched(self):

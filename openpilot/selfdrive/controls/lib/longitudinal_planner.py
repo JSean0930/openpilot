@@ -100,10 +100,11 @@ def radar_follow_e2e(a_e2e, a_mpc, v_ego, lead, curve_offset):
 
 # humanlike: gentle highway accel (12/25). Above 85 km/h the driver wants very smooth speed-ups, also when closing on a
 # lead or resuming the set speed after the lead leaves: the model plus AccelBoost (standard adds +0.15 and 10%) asked
-# for up to +0.7, the car closed in fast, then braked, and round again. Cap the positive target at HIGHWAY_A_MAX above
+# for up to +0.7, the car closed in fast, then braked, and round again. Cap the positive target at 0.3 (12/25: 0.2 felt
+# too slow on paper, ~21 s for 85 -> 100 km/h; 0.3 takes ~14 s) above
 # 85 km/h, fading in from 75 km/h so the cap never steps. Braking is untouched.
 HIGHWAY_CAP_V_BP = [75. * CV.KPH_TO_MS, 80. * CV.KPH_TO_MS, 85. * CV.KPH_TO_MS]
-HIGHWAY_CAP_A = [2.0, 0.6, 0.2]   # m/s^2
+HIGHWAY_CAP_A = [2.0, 0.6, 0.3]   # m/s^2
 
 
 def highway_accel_cap(a_target, v_ego):
